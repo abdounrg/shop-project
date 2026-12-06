@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * t2_db_failover_and_rpo.mjs — PDF §5 Scenario 2
+ * t2_db_failover_and_rpo.ts — PDF §5 Scenario 2
  *   1. Continuous read + write load
  *   2. Kill active primary DB -> verify reads stay 100% online via Hot Standby
  *      while writes return clean RFC 9457 503 degraded mode
@@ -16,39 +16,62 @@ import {
   ContinuousProbe,
   docker,
   ensureEvidenceDir,
+  isDirectRun,
   loginUser,
   percentile,
   singleWriteOrderProbe,
   sleep,
-} from './lib/probe.mjs';
-import { writeTimelineSvg } from './lib/chart-svg.mjs';
-import { promoteStandby } from '../ops/promote-standby.mjs';
-import { rejoinOldPrimary } from '../ops/rejoin-old-primary.mjs';
-import { setSyncMode } from '../ops/set-sync-mode.mjs';
+  type AuditReport,
+  type ProbeRecord,
+  type ProbeSummary,
+  type ProductDetailResponse,
+  type TelemetrySnapshot,
+  type TestScenarioResult,
+} from './lib/probe.ts';
+import { writeTimelineSvg } from './lib/chart-svg.ts';
+import { promoteStandby } from '../ops/promote-standby.ts';
+import { rejoinOldPrimary } from '../ops/rejoin-old-primary.ts';
+import { setSyncMode, type SyncMode } from '../ops/set-sync-mode.ts';
 
-export async function runT2(evidenceDir = ensureEvidenceDir()) {
+export interface ReplicationBenchSample {
+  mode: SyncMode;
+  p50_ms: number;
+  p95_ms: number;
+  committedOrders: string[];
+}
+
+export interface T2ScenarioResult extends TestScenarioResult {
+  writeRtoMs: number;
+  readStats: ProbeSummary;
+}
+
+export async function runT2(
+  evidenceDir: string = ensureEvidenceDir(),
+): Promise<T2ScenarioResult> {
   console.log('\n================================================================================');
   console.log(' TEST T2 — PRIMARY DB FAILOVER, EPOCH FENCING, pg_rewind & ASYNC/SYNC RPO');
   console.log('================================================================================');
 
   // Identify current primary & standby dynamically so test works regardless of initial role!
   const telRes = await fetch(`${BASE_URL}/api/system/telemetry`);
-  const tel = await telRes.json();
+  const tel = (await telRes.json()) as TelemetrySnapshot;
   const initialPrimary = tel.primary_node?.id ?? 'pg-1';
   const initialStandby = initialPrimary === 'pg-1' ? 'pg-2' : 'pg-1';
 
   const prodRes = await fetch(`${BASE_URL}/api/products/BULK-500`);
-  const bulkProduct = (await prodRes.json()).product;
+  const bulkProduct = ((await prodRes.json()) as ProductDetailResponse).product;
   const buyerToken = await loginUser('user49@pixeljinx.com');
   const adminToken = await loginUser('admin@pixeljinx.com', 'JinxAdmin123!');
 
   // --- PART A: Async vs Sync Write Latency Benchmark ---
   console.log('[T2.A] Measuring write p50/p95 latency: ASYNC vs SYNC replication...');
-  const benchSamples = async (modeName) => {
+  const benchSamples = async (
+    modeName: SyncMode,
+  ): Promise<ReplicationBenchSample> => {
     setSyncMode(modeName);
     await sleep(400);
-    const lats = [];
-    const committedOrders = [];
+    const lats: number[] = [];
+    const committedOrders: string[] = [];
     const tOrigin = performance.now();
     for (let i = 0; i < 8; i++) {
       const rec = await singleWriteOrderProbe(
@@ -97,7 +120,10 @@ export async function runT2(evidenceDir = ensureEvidenceDir()) {
   console.log(`[T2.C] Running epoch-fenced promotion of '${initialStandby}'...`);
   probe.mark(`promote ${initialStandby}`, '#f59e0b');
   const promo = await promoteStandby(initialStandby, initialPrimary);
-  const recoverMarkerTs = probe.mark(`${initialStandby} writable (TL ${promo.timelineAfter})`, '#34d399');
+  const recoverMarkerTs = probe.mark(
+    `${initialStandby} writable (TL ${promo.timelineAfter})`,
+    '#34d399',
+  );
 
   await sleep(2200);
 
@@ -120,10 +146,16 @@ export async function runT2(evidenceDir = ensureEvidenceDir()) {
     ? firstRecoveredWrite.ts_ms - killTs
     : recoverMarkerTs - killTs;
 
-  const acknowledgedBeforeKill = [
+  const acknowledgedBeforeKill: string[] = [
     ...preFailoverOrders,
     ...probe.records
-      .filter((r) => r.op_type === 'write' && r.status === 201 && r.order_number)
+      .filter(
+        (r): r is ProbeRecord & { order_number: string } =>
+          r.op_type === 'write' &&
+          r.status === 201 &&
+          typeof r.order_number === 'string' &&
+          r.order_number.length > 0,
+      )
       .map((r) => r.order_number),
   ];
 
@@ -131,9 +163,11 @@ export async function runT2(evidenceDir = ensureEvidenceDir()) {
   const auditRes = await fetch(`${BASE_URL}/api/admin/audit?format=json`, {
     headers: { Authorization: `Bearer ${adminToken}` },
   });
-  const audit = await auditRes.json();
+  const audit = (await auditRes.json()) as AuditReport;
   const persistedSet = new Set(audit.orders.map((o) => o.order_number));
-  const lostOrders = acknowledgedBeforeKill.filter((ord) => !persistedSet.has(ord));
+  const lostOrders = acknowledgedBeforeKill.filter(
+    (ord) => !persistedSet.has(ord),
+  );
 
   const csvPath = path.join(evidenceDir, 't2_db_failover.csv');
   const svgPath = path.join(evidenceDir, 't2_db_failover.svg');
@@ -172,11 +206,22 @@ export async function runT2(evidenceDir = ensureEvidenceDir()) {
 
   console.log(md);
   if (!passed) throw new Error('T2 failed database failover assertions');
-  return { name: 'T2 DB Failover, pg_rewind & RPO', passed, writeRtoMs, readStats };
+  return {
+    name: 'T2 DB Failover, pg_rewind & RPO',
+    passed,
+    writeRtoMs,
+    readStats,
+  };
 }
 
-if (process.argv[1]?.endsWith('t2_db_failover_and_rpo.mjs')) {
-  runT2().catch((e) => {
+if (isDirectRun(import.meta.url)) {
+  if (process.argv.includes('--help') || process.argv.includes('-h')) {
+    console.log(
+      'Usage: node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/t2_db_failover_and_rpo.ts',
+    );
+    process.exit(0);
+  }
+  runT2().catch((e: unknown) => {
     console.error(e);
     process.exit(1);
   });

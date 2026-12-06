@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * t3_load_distribution_and_gray_failure.mjs — PDF §5 Scenario 3
+ * t3_load_distribution_and_gray_failure.ts — PDF §5 Scenario 3
  *   3a: Normal load distribution across web_pool (roundrobin) and app_pool (leastconn)
  *   3b: Gray Failure Proof: inject 650ms tc netem delay on app-1 under 24 concurrent
  *       workers -> prove HAProxy `leastconn` shifts >= 75% of traffic to healthy app-2!
@@ -12,12 +12,19 @@ import {
   BASE_URL,
   docker,
   ensureEvidenceDir,
+  isDirectRun,
   percentile,
   singleReadProbe,
-} from './lib/probe.mjs';
-import { writeTimelineSvg } from './lib/chart-svg.mjs';
+  type ProbeRecord,
+  type TestScenarioResult,
+} from './lib/probe.ts';
+import { writeTimelineSvg } from './lib/chart-svg.ts';
 
-function detectAppNetIface(container) {
+export interface T3ScenarioResult extends TestScenarioResult {
+  app2GraySharePct: number;
+}
+
+function detectAppNetIface(container: string): string {
   return docker([
     'exec',
     container,
@@ -27,14 +34,16 @@ function detectAppNetIface(container) {
   ]);
 }
 
-export async function runT3(evidenceDir = ensureEvidenceDir()) {
+export async function runT3(
+  evidenceDir: string = ensureEvidenceDir(),
+): Promise<T3ScenarioResult> {
   console.log('\n================================================================================');
   console.log(' TEST T3 — LOAD DISTRIBUTION & GRAY-FAILURE (tc netem 650ms) PROOF');
   console.log('================================================================================');
 
   // --- 3a: Normal Distribution (120 API requests + 40 Web static requests) ---
   console.log('[T3.3a] Measuring normal load distribution across web_pool & app_pool...');
-  const webCounts = {};
+  const webCounts: Record<string, number> = {};
   for (let i = 0; i < 40; i++) {
     const r = await fetch(`${BASE_URL}/`);
     await r.arrayBuffer();
@@ -43,7 +52,7 @@ export async function runT3(evidenceDir = ensureEvidenceDir()) {
   }
 
   const tOrigin = performance.now();
-  const normalRecords = [];
+  const normalRecords: ProbeRecord[] = [];
   await Promise.all(
     Array.from({ length: 12 }, async () => {
       for (let i = 0; i < 10; i++) {
@@ -52,19 +61,33 @@ export async function runT3(evidenceDir = ensureEvidenceDir()) {
     }),
   );
 
-  const normalAppCounts = {};
+  const normalAppCounts: Record<string, number> = {};
   for (const r of normalRecords) {
     normalAppCounts[r.app_node] = (normalAppCounts[r.app_node] ?? 0) + 1;
   }
 
   // --- 3b: Gray Failure (650ms latency injected on app-1's app_net interface) ---
   const iface = detectAppNetIface('app-1') || 'eth0';
-  console.log(`[T3.3b] Injecting 650ms gray-failure latency on app-1 (${iface}) under 24 concurrent workers...`);
+  console.log(
+    `[T3.3b] Injecting 650ms gray-failure latency on app-1 (${iface}) under 24 concurrent workers...`,
+  );
 
-  const grayRecords = [];
+  const grayRecords: ProbeRecord[] = [];
   const grayMarkerTs = Math.round(performance.now() - tOrigin);
   try {
-    docker(['exec', 'app-1', 'tc', 'qdisc', 'replace', 'dev', iface, 'root', 'netem', 'delay', '650ms']);
+    docker([
+      'exec',
+      'app-1',
+      'tc',
+      'qdisc',
+      'replace',
+      'dev',
+      iface,
+      'root',
+      'netem',
+      'delay',
+      '650ms',
+    ]);
 
     const stopAt = Date.now() + 4500;
     await Promise.all(
@@ -78,7 +101,7 @@ export async function runT3(evidenceDir = ensureEvidenceDir()) {
     docker(['exec', 'app-1', 'tc', 'qdisc', 'del', 'dev', iface, 'root'], true);
   }
 
-  const grayAppCounts = {};
+  const grayAppCounts: Record<string, number> = {};
   for (const r of grayRecords) {
     grayAppCounts[r.app_node] = (grayAppCounts[r.app_node] ?? 0) + 1;
   }
@@ -124,11 +147,21 @@ export async function runT3(evidenceDir = ensureEvidenceDir()) {
 
   console.log(md);
   if (!passed) throw new Error('T3 failed load distribution / gray failure assertions');
-  return { name: 'T3 Load Distribution & Gray Failure', passed, app2GraySharePct };
+  return {
+    name: 'T3 Load Distribution & Gray Failure',
+    passed,
+    app2GraySharePct,
+  };
 }
 
-if (process.argv[1]?.endsWith('t3_load_distribution_and_gray_failure.mjs')) {
-  runT3().catch((e) => {
+if (isDirectRun(import.meta.url)) {
+  if (process.argv.includes('--help') || process.argv.includes('-h')) {
+    console.log(
+      'Usage: node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/t3_load_distribution_and_gray_failure.ts',
+    );
+    process.exit(0);
+  }
+  runT3().catch((e: unknown) => {
     console.error(e);
     process.exit(1);
   });

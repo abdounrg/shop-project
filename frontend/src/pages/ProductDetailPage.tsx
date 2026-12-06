@@ -4,6 +4,7 @@ import { ArrowLeft, Check, ExternalLink, Loader2, Plus } from 'lucide-react';
 import { ProductReviews } from '../components/ProductReviews';
 import type { Product } from '../types';
 import { useStore } from '../context/StoreContext';
+import { SmartImage } from '../components/SmartImage';
 
 export function ProductDetailPage({ product }: { product: Product }) {
   const {
@@ -18,10 +19,20 @@ export function ProductDetailPage({ product }: { product: Product }) {
   const [activeImage, setActiveImage] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
   const [justAdded, setJustAdded] = useState(false);
-  const detailImages = useMemo(
-    () => product.images?.length ? product.images : product.image ? [product.image] : [],
-    [product.images, product.image],
-  );
+  const detailImages = useMemo(() => {
+    const gallery = Array.isArray(product.images)
+      ? product.images.filter(
+          (image): image is string =>
+            typeof image === 'string' && image.trim().length > 0,
+        )
+      : [];
+    const images = gallery.length
+      ? gallery
+      : typeof product.image === 'string' && product.image.trim()
+        ? [product.image]
+        : [];
+    return Array.from(new Set(images));
+  }, [product.images, product.image]);
   const displayedImage = detailImages[activeImage];
 
   useEffect(() => {
@@ -52,6 +63,7 @@ export function ProductDetailPage({ product }: { product: Product }) {
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
       className="page-shell detail-shell"
+      aria-labelledby="product-title"
     >
       <button
         type="button"
@@ -66,20 +78,31 @@ export function ProductDetailPage({ product }: { product: Product }) {
         <div className="detail-media">
           <div className={`detail-art ${product.theme}`}>
           {displayedImage && !imgFailed ? (
-            <img
-              className="detail-photo"
+            <SmartImage
+              key={displayedImage}
               src={displayedImage}
               alt={product.name}
-              referrerPolicy="no-referrer"
+              fit="contain"
+              eager
+              className={`detail-smart ${product.category === 'Games' ? 'is-poster' : 'is-product'}`}
+              fallback={
+                <>
+                  <span className="smart-image-fallback-mark">{product.icon}</span>
+                  <b>{t('Product preview')}</b>
+                </>
+              }
               onError={() => setImgFailed(true)}
             />
           ) : (
             <>
               <span className="detail-art-orbit" />
-              <span>{product.icon}</span>
+              <span className="detail-art-fallback-icon">{product.icon}</span>
+              <span className="detail-art-fallback-label">
+                {imgFailed ? t('Product image unavailable') : t('Product preview')}
+              </span>
             </>
           )}
-          <small>
+          <small className="detail-art-caption">
             {t(product.category)} · {product.sku}
           </small>
           </div>
@@ -111,7 +134,7 @@ export function ProductDetailPage({ product }: { product: Product }) {
             <span className="rating-note">· {product.stock} {t('available')}</span>
           </div>
 
-          <h1>{product.name}</h1>
+          <h1 id="product-title">{product.name}</h1>
           <p className="detail-description">{t(product.description)}</p>
 
           {product.details && Object.values(product.details).some((value) => Boolean(value?.trim())) && (

@@ -114,53 +114,46 @@ docker compose up -d --build
 
 ## 4. CLI Operations (`shopctl`) & Failover Runbooks
 
-All operational tools run natively via **Node.js 22** on **Windows PowerShell**, **macOS**, and **Linux** (with `.sh` wrappers also included):
+All operational tools are authored in **strict TypeScript** and run natively via **Node.js 22** (`--experimental-strip-types`) on **Windows PowerShell**, **macOS**, and **Linux** (with `.sh` wrappers and `npm --prefix scripts run ...` shortcuts also included):
 
 ```bash
 # 1. Inspect live 3-zone cluster topology, VRRP owner, WAL LSNs & replication lag
-node scripts/shopctl.mjs status
+node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/shopctl.ts status
 
 # 2. Place an idempotent CLI order printing all 4-hop distributed headers
-node scripts/shopctl.mjs order --user user01 --sku BULK-500 --qty 1
+node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/shopctl.ts order --user user01 --sku BULK-500 --qty 1
 
 # 3. Extract orders + remaining stock + SHA-256 ledger conservation audit
-node scripts/shopctl.mjs audit
-node scripts/shopctl.mjs audit --export csv --out audit.csv
-node scripts/shopctl.mjs audit --export json --out audit.json
+node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/shopctl.ts audit
+node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/shopctl.ts audit --export csv --out audit.csv
+node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/shopctl.ts audit --export json --out audit.json
 
 # 4. Epoch-fenced promotion of Hot Standby pg-2 -> New Primary (Timeline 1 -> 2)
-node scripts/ops/promote-standby.mjs pg-2 pg-1
+node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/ops/promote-standby.ts pg-2 pg-1
 
 # 5. Re-integrate old primary pg-1 as Hot Standby via pg_rewind (zero disk wipe!)
-node scripts/ops/rejoin-old-primary.mjs pg-1 pg-2
+node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/ops/rejoin-old-primary.ts pg-1 pg-2
 
 # 6. Toggle asynchronous vs synchronous WAL replication live (zero DB restart)
-node scripts/ops/set-sync-mode.mjs sync
-node scripts/ops/set-sync-mode.mjs async
+node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/ops/set-sync-mode.ts sync
+node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/ops/set-sync-mode.ts async
 
 # 7. Run the complete 6-scenario automated chaos, race & evidence suite
-node scripts/tests/run-all.mjs
+node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/run-all.ts
 
 # 8. Interactive narrated defense-day walkthrough
-node scripts/demo.mjs
+node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/demo.ts
 ```
 
 ---
 
-## 5. Modular Tier-by-Tier Documentation (`docs/`)
-
-Each layer of the platform is documented in its own dedicated technical manual inside `docs/`:
+## 5. Documentation (`docs/`)
 
 | Document | Scope |
 |---|---|
-| **[docs/00_INDEX.md](./docs/00_INDEX.md)** | Master documentation index |
+| **[docs/POSTGRESQL_IMPLEMENTATION_AND_TEACHER_TESTS.md](./docs/POSTGRESQL_IMPLEMENTATION_AND_TEACHER_TESTS.md)** | Complete PostgreSQL 16 setup, replication, `psql` inspection & step-by-step teacher assignment test commands |
+| **[docs/TEACHER_DEFENSE_AND_TEST_GUIDE.md](./docs/TEACHER_DEFENSE_AND_TEST_GUIDE.md)** | Step-by-step live teacher exam playbook & 60-second Q&A cheat sheet |
 | **[docs/WHAT_WE_BUILT.md](./docs/WHAT_WE_BUILT.md)** | Full breakdown of UI bugs fixed, React/Tailwind upgrades & distributed innovations |
-| **[docs/TEACHER_DEFENSE_AND_TEST_GUIDE.md](./docs/TEACHER_DEFENSE_AND_TEST_GUIDE.md)** | Step-by-step live teacher exam commands & 60-second Q&A cheat sheet |
-| **[docs/01_FRONTEND_AND_ADMIN_UI.md](./docs/01_FRONTEND_AND_ADMIN_UI.md)** | `frontend/` — React 19, TypeScript, Tailwind CSS v4, Framer Motion, NOC Drawer & Admin Workspace |
-| **[docs/02_BACKEND_EXPRESS_API.md](./docs/02_BACKEND_EXPRESS_API.md)** | `backend/api/` — Express API, 1s topology watcher, WAL LSN Causal Read-Your-Writes & 8-step checkout |
-| **[docs/03_DATABASE_REPLICATION_AND_LEDGER.md](./docs/03_DATABASE_REPLICATION_AND_LEDGER.md)** | `backend/database/` — PostgreSQL 16 WAL streaming, `pg-healthd`, `.fenced`, `pg_promote`, `pg_rewind` & SHA-256 ledger |
-| **[docs/04_NETWORKING_LOAD_BALANCER_AND_DOCKER.md](./docs/04_NETWORKING_LOAD_BALANCER_AND_DOCKER.md)** | `backend/gateway/` — 3-zone CIDR segmentation, HAProxy 3.0 `leastconn` & Keepalived Unicast VRRP VIP |
-| **[docs/05_TESTING_CHAOS_AND_DEFENSE_GUIDE.md](./docs/05_TESTING_CHAOS_AND_DEFENSE_GUIDE.md)** | `scripts/` — `shopctl` CLI, 6 automated chaos/race/idempotency tests (`t1`..`t6`) & SVG timeline charts |
 
 ---
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * t1_app_resilience.mjs — PDF §5 Scenario 1 (4 Real Linux Sysadmin Fault Modes!)
+ * t1_app_resilience.ts — PDF §5 Scenario 1 (4 Real Linux Sysadmin Fault Modes!)
  *   1a: docker kill app-1    (crash-stop -> HAProxy L7 retry/redispatch)
  *   1b: docker pause app-1   (silent cgroup freeze -> active /health/ready isolation)
  *   1c: iptables DROP        (data_net 10.10.30.0/24 partition -> /health/ready 503 isolation)
@@ -13,11 +13,20 @@ import {
   ContinuousProbe,
   docker,
   ensureEvidenceDir,
+  isDirectRun,
   sleep,
-} from './lib/probe.mjs';
-import { writeTimelineSvg } from './lib/chart-svg.mjs';
+  type ProbeSummary,
+  type TestScenarioResult,
+} from './lib/probe.ts';
+import { writeTimelineSvg } from './lib/chart-svg.ts';
 
-export async function runT1(evidenceDir = ensureEvidenceDir()) {
+export interface T1ScenarioResult extends TestScenarioResult {
+  stats: ProbeSummary;
+}
+
+export async function runT1(
+  evidenceDir: string = ensureEvidenceDir(),
+): Promise<T1ScenarioResult> {
   console.log('\n================================================================================');
   console.log(' TEST T1 — APP & EDGE LOAD-BALANCER RESILIENCE (4 FAULT MODES)');
   console.log('================================================================================');
@@ -48,16 +57,40 @@ export async function runT1(evidenceDir = ensureEvidenceDir()) {
     await sleep(3500);
 
     // 1c: Data-Zone Network Partition (iptables DROP to 10.10.30.0/24 inside app-1)
-    console.log('[T1.1c] Injecting data_net partition: iptables -I OUTPUT -d 10.10.30.0/24 -j DROP on app-1...');
+    console.log(
+      '[T1.1c] Injecting data_net partition: iptables -I OUTPUT -d 10.10.30.0/24 -j DROP on app-1...',
+    );
     probe.mark('1c: iptables DROP data_net', '#a855f7');
-    docker(['exec', 'app-1', 'iptables', '-I', 'OUTPUT', '-d', '10.10.30.0/24', '-j', 'DROP']);
+    docker([
+      'exec',
+      'app-1',
+      'iptables',
+      '-I',
+      'OUTPUT',
+      '-d',
+      '10.10.30.0/24',
+      '-j',
+      'DROP',
+    ]);
     await sleep(4500);
-    docker(['exec', 'app-1', 'iptables', '-D', 'OUTPUT', '-d', '10.10.30.0/24', '-j', 'DROP']);
+    docker([
+      'exec',
+      'app-1',
+      'iptables',
+      '-D',
+      'OUTPUT',
+      '-d',
+      '10.10.30.0/24',
+      '-j',
+      'DROP',
+    ]);
     probe.mark('1c: iptables heal', '#34d399');
     await sleep(3500);
 
     // 1d: Primary Load Balancer Murder (Unicast VRRP VIP 10.10.10.100 takeover by lb-2!)
-    console.log('[T1.1d] Injecting primary LB crash: docker kill lb-1 (testing Unicast VRRP VIP takeover)...');
+    console.log(
+      '[T1.1d] Injecting primary LB crash: docker kill lb-1 (testing Unicast VRRP VIP takeover)...',
+    );
     probe.mark('1d: kill lb-1 (VRRP)', '#ec4899');
     docker(['kill', 'lb-1']);
     await sleep(4000);
@@ -68,7 +101,10 @@ export async function runT1(evidenceDir = ensureEvidenceDir()) {
     // Guaranteed cleanup even if interrupted
     docker(['unpause', 'app-1'], true);
     docker(['start', 'app-1'], true);
-    docker(['exec', 'app-1', 'iptables', '-D', 'OUTPUT', '-d', '10.10.30.0/24', '-j', 'DROP'], true);
+    docker(
+      ['exec', 'app-1', 'iptables', '-D', 'OUTPUT', '-d', '10.10.30.0/24', '-j', 'DROP'],
+      true,
+    );
     docker(['start', 'lb-1'], true);
   }
 
@@ -110,8 +146,14 @@ export async function runT1(evidenceDir = ensureEvidenceDir()) {
   return { name: 'T1 App & VRRP LB Resilience', passed, stats };
 }
 
-if (process.argv[1]?.endsWith('t1_app_resilience.mjs')) {
-  runT1().catch((e) => {
+if (isDirectRun(import.meta.url)) {
+  if (process.argv.includes('--help') || process.argv.includes('-h')) {
+    console.log(
+      'Usage: node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/t1_app_resilience.ts',
+    );
+    process.exit(0);
+  }
+  runT1().catch((e: unknown) => {
     console.error(e);
     process.exit(1);
   });

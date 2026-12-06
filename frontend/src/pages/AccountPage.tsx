@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Camera, Eye, EyeOff, Loader2, Shield, Sparkles, UserCheck } from 'lucide-react';
+import { Camera, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { Brand } from '../components/Brand';
 import { useStore } from '../context/StoreContext';
-import { TEST_ACCOUNTS } from '../data/test-accounts';
 import { compressImage } from '../utils/image';
 
 export function AccountPage() {
@@ -63,18 +62,6 @@ export function AccountPage() {
     setSigningIn(true);
     try {
       await signIn(loginEmail.trim(), loginPassword);
-    } finally {
-      setSigningIn(false);
-    }
-  };
-
-  const quickFillAndSignIn = async (role: 'customer' | 'admin') => {
-    const acct = TEST_ACCOUNTS[role];
-    setLoginEmail(acct.email);
-    setLoginPassword(acct.password);
-    setSigningIn(true);
-    try {
-      await signIn(acct.email, acct.password);
     } finally {
       setSigningIn(false);
     }
@@ -278,38 +265,6 @@ export function AccountPage() {
               )}
             </p>
 
-            {/* 1-Click Live Defense Quick-Fill Pills */}
-            <div className="mb-4 p-2.5 rounded-xl border border-white/10 bg-black/30 space-y-2">
-              <div className="flex items-center gap-1.5 text-[9px] font-mono uppercase tracking-wider text-[#9d96a8]">
-                <Sparkles className="w-3 h-3 text-pink-400" />
-                  Store test accounts
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={signingIn}
-                  onClick={() => void quickFillAndSignIn('customer')}
-                  className="py-1.5 px-2.5 rounded-lg border border-pink-400/30 bg-pink-500/10 hover:bg-pink-500/20 text-pink-100 text-[10px] font-medium cursor-pointer transition-colors flex items-center justify-center gap-1.5"
-                >
-                  <UserCheck className="w-3.5 h-3.5 text-pink-300" />
-                  Customer sign in
-                </button>
-                <button
-                  type="button"
-                  disabled={signingIn}
-                  onClick={() => void quickFillAndSignIn('admin')}
-                  className="py-1.5 px-2.5 rounded-lg border border-purple-400/30 bg-purple-500/10 hover:bg-purple-500/20 text-purple-100 text-[10px] font-medium cursor-pointer transition-colors flex items-center justify-center gap-1.5"
-                >
-                  <Shield className="w-3.5 h-3.5 text-purple-300" />
-                  Admin sign in
-                </button>
-              </div>
-              <div className="test-account-details">
-                <p><b>Customer</b><span>{TEST_ACCOUNTS.customer.email}</span><span>{TEST_ACCOUNTS.customer.password}</span></p>
-                <p><b>Admin</b><span>{TEST_ACCOUNTS.admin.email}</span><span>{TEST_ACCOUNTS.admin.password}</span></p>
-              </div>
-            </div>
-
             <form onSubmit={handleLogin} className="auth-form">
               <label>
                 {t('Email address')}
@@ -317,7 +272,7 @@ export function AccountPage() {
                   type="text"
                   value={loginEmail}
                   onChange={(e) => setLoginEmail(e.target.value)}
-                  placeholder="player@pixeljinx.com or user01"
+                  placeholder="you@example.com"
                   required
                   autoComplete="username"
                 />

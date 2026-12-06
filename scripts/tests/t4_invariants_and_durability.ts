@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * t4_invariants_and_durability.mjs — PDF §5 Consistency & Durability
+ * t4_invariants_and_durability.ts — PDF §5 Consistency & Durability
  *   Verifies 5 mathematical & cryptographic invariants across BOTH pg-1 and pg-2:
  *     (I1) Zero negative stock
  *     (I2) products.stock == SUM(stock_ledger.delta) == latest balance_after
@@ -17,13 +17,26 @@ import {
   BASE_URL,
   docker,
   ensureEvidenceDir,
+  isDirectRun,
   loginUser,
+  REPO_ROOT,
   sleep,
-} from './lib/probe.mjs';
+  type AuditReport,
+  type TelemetrySnapshot,
+  type TestScenarioResult,
+} from './lib/probe.ts';
+
+export interface NodeStateFingerprint {
+  negCount: number;
+  stockMd5: string;
+  ordersMd5: string;
+  tipHash: string;
+  orderCount: number;
+}
 
 const DB_NAME = process.env.POSTGRES_DB ?? 'shop';
 
-function queryNodeFingerprint(container) {
+function queryNodeFingerprint(container: string): NodeStateFingerprint {
   const sql = `
     SELECT
       (SELECT COUNT(*) FROM products WHERE stock < 0) || '|' ||
@@ -43,7 +56,13 @@ function queryNodeFingerprint(container) {
     '-Atc',
     sql,
   ]);
-  const [negCount, stockMd5, ordersMd5, tipHash, orderCount] = raw.split('|');
+  const [
+    negCount = '0',
+    stockMd5 = '',
+    ordersMd5 = '',
+    tipHash = 'GENESIS',
+    orderCount = '0',
+  ] = raw.split('|');
   return {
     negCount: Number(negCount),
     stockMd5,
@@ -53,7 +72,9 @@ function queryNodeFingerprint(container) {
   };
 }
 
-export async function runT4(evidenceDir = ensureEvidenceDir()) {
+export async function runT4(
+  evidenceDir: string = ensureEvidenceDir(),
+): Promise<TestScenarioResult> {
   console.log('\n================================================================================');
   console.log(' TEST T4 — CRYPTOGRAPHIC INVARIANTS (I1..I5) & VOLUME DURABILITY');
   console.log('================================================================================');
@@ -68,7 +89,7 @@ export async function runT4(evidenceDir = ensureEvidenceDir()) {
   if (!auditRes.ok) {
     throw new Error(`Audit failed: HTTP ${auditRes.status}`);
   }
-  const auditBefore = await auditRes.json();
+  const auditBefore = (await auditRes.json()) as AuditReport;
 
   const pg1Before = queryNodeFingerprint('pg-1');
   const pg2Before = queryNodeFingerprint('pg-2');
@@ -78,12 +99,22 @@ export async function runT4(evidenceDir = ensureEvidenceDir()) {
     pg1Before.ordersMd5 === pg2Before.ordersMd5 &&
     pg1Before.tipHash === pg2Before.tipHash;
 
-  console.log(`[T4.1] Pre-restart audit=${auditBefore.status} | cross-node match=${crossNodeMatchBefore} | tip=${pg1Before.tipHash.slice(0, 20)}...`);
+  console.log(
+    `[T4.1] Pre-restart audit=${auditBefore.status} | cross-node match=${crossNodeMatchBefore} | tip=${pg1Before.tipHash.slice(0, 20)}...`,
+  );
 
   // Full Docker Compose teardown (preserving volumes) and cold boot durability check
-  console.log('[T4.2] Executing full `docker compose down && docker compose up -d` volume durability check...');
-  execFileSync('docker', ['compose', 'down'], { stdio: 'inherit' });
-  execFileSync('docker', ['compose', 'up', '-d'], { stdio: 'inherit' });
+  console.log(
+    '[T4.2] Executing full `docker compose down && docker compose up -d` volume durability check...',
+  );
+  execFileSync('docker', ['compose', 'down'], {
+    stdio: 'inherit',
+    cwd: REPO_ROOT,
+  });
+  execFileSync('docker', ['compose', 'up', '-d'], {
+    stdio: 'inherit',
+    cwd: REPO_ROOT,
+  });
 
   // Wait for Edge VIP + App + DB readiness
   const deadline = Date.now() + 35000;
@@ -94,7 +125,7 @@ export async function runT4(evidenceDir = ensureEvidenceDir()) {
         signal: AbortSignal.timeout(1500),
       });
       if (r.ok) {
-        const snap = await r.json();
+        const snap = (await r.json()) as TelemetrySnapshot;
         if (snap.mode === 'read_write' && snap.standby_node) {
           ready = true;
           break;
@@ -106,7 +137,9 @@ export async function runT4(evidenceDir = ensureEvidenceDir()) {
     await sleep(600);
   }
   if (!ready) {
-    throw new Error('Cluster did not return to read_write + standby state within 35s after compose restart.');
+    throw new Error(
+      'Cluster did not return to read_write + standby state within 35s after compose restart.',
+    );
   }
 
   await sleep(1000);
@@ -140,14 +173,24 @@ export async function runT4(evidenceDir = ensureEvidenceDir()) {
     `- **Full \`docker compose down && up -d\` Durability Preserved:** \`${durableExactMatch}\` (\`${pg1After.orderCount}\` confirmed orders intact)`,
   ].join('\n');
 
-  fs.writeFileSync(path.join(evidenceDir, 't4_invariants_and_durability.md'), md + '\n', 'utf-8');
+  fs.writeFileSync(
+    path.join(evidenceDir, 't4_invariants_and_durability.md'),
+    md + '\n',
+    'utf-8',
+  );
   console.log(md);
   if (!passed) throw new Error('T4 failed invariant or durability assertions');
   return { name: 'T4 Invariants & Durability', passed };
 }
 
-if (process.argv[1]?.endsWith('t4_invariants_and_durability.mjs')) {
-  runT4().catch((e) => {
+if (isDirectRun(import.meta.url)) {
+  if (process.argv.includes('--help') || process.argv.includes('-h')) {
+    console.log(
+      'Usage: node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/t4_invariants_and_durability.ts',
+    );
+    process.exit(0);
+  }
+  runT4().catch((e: unknown) => {
     console.error(e);
     process.exit(1);
   });

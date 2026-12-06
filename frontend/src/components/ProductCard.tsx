@@ -1,8 +1,11 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Check, Heart, Loader2, Plus } from 'lucide-react';
+import { ArrowUpRight, Check, Heart, Loader2, Plus } from 'lucide-react';
 import type { Product } from '../types';
 import { useStore } from '../context/StoreContext';
+import { SmartImage } from './SmartImage';
+
+const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 export function ProductCard({
   product,
@@ -73,15 +76,20 @@ export function ProductCard({
 
   return (
     <motion.article
-      layout
-      initial={{ opacity: 0, y: 14 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.96 }}
-      transition={{
-        duration: 0.28,
-        delay: Math.min(index * 0.025, 0.25),
-        ease: [0.22, 1, 0.36, 1],
+      layout="position"
+      initial={{ opacity: 0, y: 16 }}
+      animate={{
+        opacity: 1,
+        y: 0,
+        transition: {
+          duration: 0.42,
+          delay: Math.min(index * 0.035, 0.28),
+          ease: EASE_OUT,
+        },
       }}
+      exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.18 } }}
+      whileHover={{ y: -6, transition: { type: 'spring', stiffness: 380, damping: 26 } }}
+      transition={{ layout: { duration: 0.32, ease: EASE_OUT } }}
       className={`product-card group ${soldOut ? 'is-sold-out' : ''}`}
     >
       <div className="product-visual">
@@ -92,12 +100,18 @@ export function ProductCard({
         aria-label={`View ${product.name}`}
       >
         {product.image && !imgFailed ? (
-          <img
-            className="product-photo transition-transform duration-500 ease-out group-hover:scale-105"
+          <SmartImage
             src={product.image}
             alt={product.name}
-            loading="lazy"
-            referrerPolicy="no-referrer"
+            fit="contain"
+            eager={index < 8}
+            className={product.category === 'Games' ? 'is-poster' : 'is-product'}
+            fallback={
+              <>
+                <span className="smart-image-fallback-mark">{product.icon}</span>
+                <b>{product.name}</b>
+              </>
+            }
             onError={() => setImgFailed(true)}
           />
         ) : (
@@ -133,37 +147,36 @@ export function ProductCard({
       </div>
 
       <div className="product-info">
-        <div className="product-rating flex items-center justify-between gap-1">
-          <div>
-            {product.review_count ? <><span>★</span> {product.rating.toFixed(1)}{' '}<span className="rating-note">{product.review_count} {t('verified reviews')}</span></> : <span className="rating-note">{t('No verified reviews yet')}</span>}
-            <span
-              className={`rating-note ${
-                soldOut
-                  ? '!text-rose-400/90 font-medium'
-                  : lowStock
-                    ? '!text-amber-300/90'
-                    : ''
-              }`}
-            >
-              ·{' '}
-              {soldOut
-                ? 'Out of stock'
-                : lowStock
-                  ? `Low stock (${product.stock})`
-                  : `${t('In stock')} (${product.stock})`}
+        <div className="product-meta-row">
+          <span
+            className={`stock-pill ${
+              soldOut ? 'is-out' : lowStock ? 'is-low' : 'is-in'
+            }`}
+          >
+            <i />
+            {soldOut
+              ? t('Out of stock')
+              : lowStock
+                ? `${product.stock} ${t('left')}`
+                : t('In stock')}
+          </span>
+          {product.review_count ? (
+            <span className="card-rating-pill">
+              <b>★</b> {product.rating.toFixed(1)}
             </span>
-          </div>
-          <code className="text-[8px] font-mono text-[#736d7a] hidden sm:inline">
-            {product.sku}
-          </code>
+          ) : null}
         </div>
 
         <button
           type="button"
           className="product-name"
           onClick={() => openProductDetail(product.id)}
+          aria-label={`View details for ${product.name}`}
         >
-          {product.name}
+          <span>{product.name}</span>
+          <small className="product-open-hint">
+            {t('View details')} <ArrowUpRight className="w-3 h-3" />
+          </small>
         </button>
 
         <div className="product-bottom">

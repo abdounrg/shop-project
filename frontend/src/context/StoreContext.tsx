@@ -69,6 +69,13 @@ function readRouteFromHash(): Route {
   return ROUTES.includes(hash) ? hash : 'shop';
 }
 
+function readProductIdFromHash(): number | null {
+  const match = location.hash.slice(1).match(/^product\/([1-9]\d*)$/);
+  if (!match) return null;
+  const id = Number(match[1]);
+  return Number.isSafeInteger(id) ? id : null;
+}
+
 interface StoreContextValue {
   route: Route;
   navigate: (next: Route) => void;
@@ -101,6 +108,7 @@ interface StoreContextValue {
   refreshCatalog: () => Promise<void>;
 
   user: AuthUser | null;
+  authChecking: boolean;
   signIn: (emailOrUser: string, password: string) => Promise<AuthUser | null>;
   registerAccount: (name: string, email: string, password: string) => Promise<boolean>;
   updateUserProfile: (payload: {
@@ -159,7 +167,9 @@ const StoreContext = createContext<StoreContextValue | null>(null);
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [route, setRoute] = useState<Route>(() => readRouteFromHash());
   const [adminSection, setAdminSectionState] = useState<AdminSection>('overview');
-  const [selectedProductId, setSelectedProductId] = useState<number | null>(null);
+  const [selectedProductId, setSelectedProductId] = useState<number | null>(
+    () => readProductIdFromHash(),
+  );
   const [favoriteProductIds, setFavoriteProductIds] = useState<number[]>(() =>
     readStoredIds('pixel-jinx:favorites:v1'),
   );
@@ -186,7 +196,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [backendConnected, setBackendConnected] = useState(true);
   const [degradedReadOnly, setDegradedReadOnly] = useState(false);
 
-  const [user, setUser] = useState<AuthUser | null>(() => api.getStoredUser());
+  const [user, setUser] = useState<AuthUser | null>(() =>
+    api.getToken() ? api.getStoredUser() : null,
+  );
+  const [authChecking, setAuthChecking] = useState<boolean>(() =>
+    Boolean(api.getToken()),
+  );
   const [serverCart, setServerCart] = useState<CartState>(EMPTY_CART);
   const [guestBag, setGuestBag] = useState<Record<number, number>>({});
   const [busyProductIds, setBusyProductIds] = useState<Set<number>>(new Set());
@@ -205,6 +220,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const nextRouteAfterLoginRef = useRef<Route>('shop');
+  const detailReturnScrollYRef = useRef<number | null>(null);
+  const restoreScrollTimerRef = useRef<number | null>(null);
+
+  const restoreCollectionPosition = useCallback(() => {
+    const scrollY = detailReturnScrollYRef.current;
+    if (scrollY === null) return;
+    if (restoreScrollTimerRef.current !== null) {
+      window.clearTimeout(restoreScrollTimerRef.current);
+    }
+    restoreScrollTimerRef.current = window.setTimeout(() => {
+      window.scrollTo({ top: scrollY, behavior: 'smooth' });
+      detailReturnScrollYRef.current = null;
+      restoreScrollTimerRef.current = null;
+    }, 240);
+  }, []);
 
   const t = useCallback(
     (text: string) => translateText(text, preferences.language),
@@ -251,7 +281,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const navigate = useCallback((next: Route) => {
-    setRoute(next);
+    if (next !== 'shop') {
+      if (restoreScrollTimerRef.current !== null) {
+        window.clearTimeout(restoreScrollTimerRef.current);
+        restoreScrollTimerRef.current = null;
+      }
+      detailReturnScrollYRef.current = null;
+    }
+    setRoute((cur) => {
+      if (
+        next === 'account' &&
+        !api.getToken() &&
+        (cur === 'orders' || cur === 'support' || cur === 'checkout')
+      ) {
+        nextRouteAfterLoginRef.current = cur;
+      }
+      return next;
+    });
     setSelectedProductId(null);
     if (location.hash !== `#${next}`) {
       location.hash = next;
@@ -275,10 +321,27 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const openProductDetail = useCallback((id: number) => {
+    if (restoreScrollTimerRef.current !== null) {
+      window.clearTimeout(restoreScrollTimerRef.current);
+      restoreScrollTimerRef.current = null;
+    }
+    if (readProductIdFromHash() === null && detailReturnScrollYRef.current === null) {
+      detailReturnScrollYRef.current = window.scrollY;
+    }
     setSelectedProductId(id);
     setRecentlyViewedProductIds((current) => [id, ...current.filter((item) => item !== id)].slice(0, 8));
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const nextHash = `#product/${id}`;
+    if (location.hash !== nextHash) location.hash = nextHash;
+    window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
+
+  const closeProductDetail = useCallback(() => {
+    setSelectedProductId(null);
+    if (readProductIdFromHash() !== null) {
+      history.replaceState(null, '', `${location.pathname}${location.search}#shop`);
+    }
+    restoreCollectionPosition();
+  }, [restoreCollectionPosition]);
 
   const toggleFavoriteProduct = useCallback((id: number) => {
     setFavoriteProductIds((current) =>
@@ -313,13 +376,32 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   // Hash navigation listener & Ctrl/Cmd+K search + Ctrl/Cmd+J NOC shortcut
   useEffect(() => {
-    if (!ROUTES.includes(location.hash.slice(1) as Route)) {
+    if (
+      !ROUTES.includes(location.hash.slice(1) as Route) &&
+      readProductIdFromHash() === null
+    ) {
       history.replaceState(null, '', '#shop');
     }
     const onHash = () => {
+      const productId = readProductIdFromHash();
+      if (productId !== null) {
+        setRoute('shop');
+        setSelectedProductId(productId);
+        window.scrollTo({ top: 0, behavior: 'auto' });
+        return;
+      }
       const next = readRouteFromHash();
       setRoute(next);
       setSelectedProductId(null);
+      if (next === 'shop') {
+        restoreCollectionPosition();
+      } else {
+        if (restoreScrollTimerRef.current !== null) {
+          window.clearTimeout(restoreScrollTimerRef.current);
+          restoreScrollTimerRef.current = null;
+        }
+        detailReturnScrollYRef.current = null;
+      }
     };
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -342,7 +424,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('hashchange', onHash);
       document.removeEventListener('keydown', onKey);
     };
-  }, []);
+  }, [restoreCollectionPosition]);
 
   const refreshCatalog = useCallback(async () => {
     try {
@@ -390,7 +472,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user]);
 
-  // Initial load: products, user session, cart, orders
+  // Initial load: products, server-verified user role (/api/auth/me), cart, orders
   useEffect(() => {
     void refreshCatalog();
     if (api.getToken()) {
@@ -398,7 +480,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         .getMe()
         .then(async (me) => {
           setUser(me);
-          if (me.role === 'customer') {
+          if (me.role === 'admin') {
+            if (readRouteFromHash() === 'account') {
+              setAdminSectionState('overview');
+              navigate('admin');
+            }
+          } else {
             const [c, o] = await Promise.all([api.getCart(), api.getMyOrders()]);
             setServerCart(c);
             setOrders(o);
@@ -407,9 +494,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         .catch(() => {
           api.setSession(null, null);
           setUser(null);
+        })
+        .finally(() => {
+          setAuthChecking(false);
         });
+    } else {
+      api.setSession(null, null);
+      setUser(null);
+      setAuthChecking(false);
     }
-  }, [refreshCatalog]);
+  }, [navigate, refreshCatalog]);
 
   // Refresh admin tables whenever viewing admin workspace
   useEffect(() => {
@@ -507,6 +601,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const { user: loggedIn } = await api.login(emailOrUser, password);
         setUser(loggedIn);
         if (loggedIn.role === 'admin') {
+          nextRouteAfterLoginRef.current = 'shop';
           setAdminSectionState('overview');
           navigate('admin');
           pushToast(`Signed in as ${loggedIn.name}`, 'info', 'ADMIN');
@@ -580,6 +675,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const signOut = useCallback(() => {
     api.setSession(null, null);
     api.clearCheckoutIdempotencyKey();
+    nextRouteAfterLoginRef.current = 'shop';
     setUser(null);
     setServerCart(EMPTY_CART);
     setOrders([]);
@@ -854,7 +950,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setAdminSection,
     selectedProductId,
     openProductDetail,
-    closeProductDetail: () => setSelectedProductId(null),
+    closeProductDetail,
     favoriteProductIds,
     toggleFavoriteProduct,
     recentlyViewedProductIds,
@@ -874,6 +970,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     loadingCatalog,
     refreshCatalog,
     user,
+    authChecking,
     signIn,
     registerAccount,
     updateUserProfile,

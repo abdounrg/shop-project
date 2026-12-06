@@ -1,7 +1,18 @@
 import fs from 'node:fs';
-import { percentile } from './probe.mjs';
+import {
+  percentile,
+  type ProbeMarker,
+  type ProbeRecord,
+} from './probe.ts';
 
-function esc(s) {
+export interface TimelineSvgOptions {
+  title: string;
+  subtitle: string;
+  records: readonly ProbeRecord[];
+  markers?: readonly ProbeMarker[];
+}
+
+function esc(s: string | number): string {
   return String(s)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -13,7 +24,10 @@ function esc(s) {
  * Renders a publication-grade SVG Timeline Scatter Plot of measured request
  * latencies, HTTP statuses, serving nodes, and vertical fault/recovery markers.
  */
-export function writeTimelineSvg(filePath, { title, subtitle, records, markers = [] }) {
+export function writeTimelineSvg(
+  filePath: string,
+  { title, subtitle, records, markers = [] }: TimelineSvgOptions,
+): void {
   const W = 960;
   const H = 420;
   const padL = 66;
@@ -23,15 +37,23 @@ export function writeTimelineSvg(filePath, { title, subtitle, records, markers =
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
 
-  const maxTs = Math.max(1000, ...records.map((r) => r.ts_ms), ...markers.map((m) => m.ts_ms));
+  const maxTs = Math.max(
+    1000,
+    ...records.map((r) => r.ts_ms),
+    ...markers.map((m) => m.ts_ms),
+  );
   const rawMaxLat = Math.max(50, ...records.map((r) => r.latency_ms));
   const maxLat = Math.ceil(rawMaxLat * 1.15);
-  const p95 = percentile(records.map((r) => r.latency_ms), 95);
+  const p95 = percentile(
+    records.map((r) => r.latency_ms),
+    95,
+  );
 
-  const xOf = (ts) => padL + (ts / maxTs) * plotW;
-  const yOf = (lat) => padT + plotH - Math.min(1, lat / maxLat) * plotH;
+  const xOf = (ts: number): number => padL + (ts / maxTs) * plotW;
+  const yOf = (lat: number): number =>
+    padT + plotH - Math.min(1, lat / maxLat) * plotH;
 
-  const gridLines = [];
+  const gridLines: string[] = [];
   for (let i = 0; i <= 4; i++) {
     const val = Math.round((maxLat * i) / 4);
     const y = yOf(val).toFixed(1);
@@ -58,7 +80,8 @@ export function writeTimelineSvg(filePath, { title, subtitle, records, markers =
     let color = '#ef4444';
     if (ok) {
       if (r.op_type === 'write') color = '#f472b6';
-      else if (r.app_node.includes('app-2') || r.lb_node === 'lb-2') color = '#38bdf8';
+      else if (r.app_node.includes('app-2') || r.lb_node === 'lb-2')
+        color = '#38bdf8';
       else color = '#34d399';
     } else if (r.status === 503) {
       color = '#f59e0b';
@@ -70,7 +93,7 @@ export function writeTimelineSvg(filePath, { title, subtitle, records, markers =
   const markerEls = markers.map((m, idx) => {
     const x = xOf(m.ts_ms).toFixed(1);
     const labelY = padT + 15 + (idx % 3) * 16;
-    const col = m.color ?? '#f43f5e';
+    const col = m.color || '#f43f5e';
     return [
       `<line x1="${x}" y1="${padT}" x2="${x}" y2="${padT + plotH}" stroke="${col}" stroke-width="1.6" stroke-dasharray="5 3" />`,
       `<rect x="${Number(x) + 4}" y="${labelY - 10}" width="${m.label.length * 6.1 + 10}" height="14" rx="3" fill="#171421" stroke="${col}" stroke-opacity="0.55" />`,

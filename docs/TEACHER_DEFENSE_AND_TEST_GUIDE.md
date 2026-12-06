@@ -7,7 +7,7 @@ Follow this exact step-by-step guide to start the platform on your machine, veri
 ## Step 1 — Before Your Defense (Setup on Your Laptop)
 
 1. **Install & Open Docker Desktop** (make sure the Docker engine icon is green / running).
-   - *Note:* When we built the project, `Node.js v22` was already installed on your Windows PC, and we compiled & verified both `backend/api/` and `frontend/` with **zero TypeScript or build errors**. You only need **Docker Desktop** running to launch the 9-container cluster!
+   - *Note:* When we built the project, `Node.js v22` was already installed on your Windows PC, and we compiled & verified `backend/api/`, `frontend/`, and `scripts/` with **zero TypeScript or build errors**. You only need **Docker Desktop** running to launch the 9-container cluster!
 2. Open **PowerShell** (or Terminal / WSL2) in your project folder:
    ```powershell
    cd "c:\Users\abdou\OneDrive\Desktop\project tp012"
@@ -18,7 +18,7 @@ Follow this exact step-by-step guide to start the platform on your machine, veri
    ```
 4. Wait ~15 seconds for `pg-1` to seed and `pg-2` to complete `pg_basebackup`, then check cluster health:
    ```powershell
-   node scripts/shopctl.mjs status
+   node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/shopctl.ts status
    ```
    You should see:
    - `Cluster Mode : READ_WRITE`
@@ -38,16 +38,16 @@ Follow this exact step-by-step guide to start the platform on your machine, veri
 Run this single command to automatically execute all 6 resilience, failover, concurrency, and durability experiments and generate real CSV logs, SVG timeline scatter charts, and Markdown tables inside `docs/evidence/<UTC_TIMESTAMP>/` (which you can paste directly into your PDF written report!):
 
 ```powershell
-node scripts/tests/run-all.mjs
+node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/run-all.ts
 ```
 
 It runs and verifies:
-- **`t3_load_distribution_and_gray_failure.mjs`** — Normal `roundrobin`/`leastconn` distribution + `650ms` `tc netem` gray-failure adaptive routing proof.
-- **`t5_stock_race.mjs`** — **50 concurrent buyers** racing on a barrier for `RACE-10` (stock = `10`) → proves exact **`10 × 201 Created`**, **`40 × 409 Conflict`**, final stock = `0`, `0` deadlocks.
-- **`t6_idempotency_storm.mjs`** — **25 simultaneous duplicate checkouts** with the same `Idempotency-Key` → proves **`1 × 201 Created`**, **`24 × 200 Idempotent-Replayed`**, stock deducted once, plus `422` on mutated payload.
-- **`t1_app_resilience.mjs`** — `docker kill app-1`, `docker pause app-1` (silent freeze), `iptables` `data_net` partition on `app-1`, and **`docker kill lb-1` Unicast VRRP VIP takeover**.
-- **`t2_db_failover_and_rpo.mjs`** — Primary DB crash → 100% read continuity on Hot Standby → epoch-fenced standby promotion (`TL 1 → TL 2`) → measured Write RTO → `pg_rewind` rejoin + Async vs Sync WAL latency comparison.
-- **`t4_invariants_and_durability.mjs`** — Verifies all 5 invariants (`I1..I5`) across both DB nodes + full `docker compose down && docker compose up -d` volume durability.
+- **`t3_load_distribution_and_gray_failure.ts`** — Normal `roundrobin`/`leastconn` distribution + `650ms` `tc netem` gray-failure adaptive routing proof.
+- **`t5_stock_race.ts`** — **50 concurrent buyers** racing on a barrier for `RACE-10` (stock = `10`) → proves exact **`10 × 201 Created`**, **`40 × 409 Conflict`**, final stock = `0`, `0` deadlocks.
+- **`t6_idempotency_storm.ts`** — **25 simultaneous duplicate checkouts** with the same `Idempotency-Key` → proves **`1 × 201 Created`**, **`24 × 200 Idempotent-Replayed`**, stock deducted once, plus `422` on mutated payload.
+- **`t1_app_resilience.ts`** — `docker kill app-1`, `docker pause app-1` (silent freeze), `iptables` `data_net` partition on `app-1`, and **`docker kill lb-1` Unicast VRRP VIP takeover**.
+- **`t2_db_failover_and_rpo.ts`** — Primary DB crash → 100% read continuity on Hot Standby → epoch-fenced standby promotion (`TL 1 → TL 2`) → measured Write RTO → `pg_rewind` rejoin + Async vs Sync WAL latency comparison.
+- **`t4_invariants_and_durability.ts`** — Verifies all 5 invariants (`I1..I5`) across both DB nodes + full `docker compose down && docker compose up -d` volume durability.
 
 *(Tip: To reset the entire database back to clean initial stock right before presenting to the teacher, run `docker compose down -v` followed by `docker compose up -d --build`.)*
 
@@ -55,7 +55,7 @@ It runs and verifies:
 
 ## Step 3 — Exact Commands When the Teacher Asks for Live Tests
 
-You can either run our **interactive narrated demo script** (`node scripts/demo.mjs`, pressing `Enter` at each stage) OR run whichever specific test the teacher asks for below:
+You can either run our **interactive narrated demo script** (`node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/demo.ts`, pressing `Enter` at each stage) OR run whichever specific test the teacher asks for below:
 
 ### Test A — "Show me your network segmentation & normal load distribution" (PDF §3 & §5)
 1. Show the 3 isolated subnets:
@@ -63,7 +63,7 @@ You can either run our **interactive narrated demo script** (`node scripts/demo.
    docker network ls
    docker network inspect pixel-jinx_edge_net pixel-jinx_app_net pixel-jinx_data_net
    ```
-2. On `http://localhost:8080`, click the pulsing **`lb-1→app-1`** pill in the top header (or press `Ctrl+J`) to open the **Live Architecture X-Ray & NOC Drawer**.
+2. Sign in at `http://localhost:8080/#account` as Admin (`admin@pixeljinx.com` / `JinxAdmin123!`), then click the pulsing **`lb-1→app-1`** pill in the top header (or press `Ctrl+J`) to open the **Live Architecture X-Ray & NOC Drawer**.
 3. Click **"Fire 8× Load-Balancer Burst"** inside the drawer — watch requests split across `app-1` and `app-2` while reads route to `pg-2 (standby)`!
 
 ### Test B — "Kill or freeze an Application Server (or Load Balancer!) and place an order" (PDF §5 Scenario 1)
@@ -72,7 +72,7 @@ You can either run our **interactive narrated demo script** (`node scripts/demo.
    docker pause app-1
    ```
    - Refresh `http://localhost:8404` (HAProxy stats): within ~3 seconds `app-1` turns **RED (`DOWN`)** via active `GET /health/ready` probing, and `on-marked-down shutdown-sessions` cuts hung sockets!
-   - Browse products and place an order on `http://localhost:8080` (sign in with the 1-click **Customer Account** button) — everything works seamlessly via `app-2`!
+   - Browse products and place an order on `http://localhost:8080` (sign in at `#account` with `player@pixeljinx.com` / `Player123!`) — everything works seamlessly via `app-2`!
    - Unpause `app-1`:
      ```powershell
      docker unpause app-1
@@ -98,13 +98,13 @@ You can either run our **interactive narrated demo script** (`node scripts/demo.
    - Try confirming a checkout: cleanly rejected with RFC 9457 `HTTP 503` (`Retry-After: 3`) instead of crashing or corrupting state.
 3. **Execute Epoch-Fenced Promotion of `pg-2` to Primary:**
    ```powershell
-   node scripts/ops/promote-standby.mjs pg-2 pg-1
+   node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/ops/promote-standby.ts pg-2 pg-1
    ```
    - Watch the NOC Drawer: `pg-2` flips to **`PRIMARY (TL 2)`**, the Degraded Banner disappears automatically **without restarting `app-1` or `app-2`**, and checkout immediately succeeds!
 4. **Re-attach `pg-1` as Hot Standby via `pg_rewind` (without wiping its disk!):**
    ```powershell
-   node scripts/ops/rejoin-old-primary.mjs pg-1 pg-2
-   node scripts/shopctl.mjs status
+   node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/ops/rejoin-old-primary.ts pg-1 pg-2
+   node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/shopctl.ts status
    ```
    - `pg-1` is now `STANDBY` on `Timeline 2` streaming WAL from `pg-2`!
 
@@ -112,16 +112,16 @@ You can either run our **interactive narrated demo script** (`node scripts/demo.
 1. **In the Browser UI:** Add an item to the Shopping Bag (`#cart`) and click **"Lab Proof: Fire 2× Simultaneous Submit"** — two concurrent `POST /api/orders` fire with the same `Idempotency-Key`; one returns `201 Created` and the second returns `200 Idempotent-Replayed: true`, deducting stock only once!
 2. **50-Client Barrier Race from Terminal:**
    ```powershell
-   node scripts/tests/t5_stock_race.mjs
+   node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/t5_stock_race.ts
    ```
    50 buyers hit `RACE-10` (stock = `10`) at the exact same millisecond → `10 × 201 Created`, `40 × 409 Conflict`, final stock = `0`, `0` deadlocks.
 
 ### Test E — "Extract / Display all placed orders together with remaining stock" (PDF §4)
-- **In the UI:** Sign in with the 1-click **Admin Workspace** button (`admin@pixeljinx.com` / `JinxAdmin123!`), open **`Ledger & Audit`** in the left sidebar, inspect the `PASS` badges on all SKUs and orders, and click **Export CSV** or **Export JSON**.
+- **In the UI:** Sign in at `http://localhost:8080/#account` with `admin@pixeljinx.com` / `JinxAdmin123!` (your admin role is detected automatically and opens the Admin Workspace), open **`Ledger & Audit`** in the left sidebar, inspect the `PASS` badges on all SKUs and orders, and click **Export CSV** or **Export JSON**.
 - **From the CLI:**
   ```powershell
-  node scripts/shopctl.mjs audit
-  node scripts/shopctl.mjs audit --export csv --out teacher-audit.csv
+  node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/shopctl.ts audit
+  node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/shopctl.ts audit --export csv --out teacher-audit.csv
   ```
 
 ---

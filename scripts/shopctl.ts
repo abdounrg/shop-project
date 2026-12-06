@@ -1,25 +1,49 @@
 #!/usr/bin/env node
 /**
- * shopctl.mjs — Pixel Jinx Distributed Platform Interoperability & Admin CLI
+ * shopctl.ts — Pixel Jinx Distributed Platform Interoperability & Admin CLI
  *
  * Commands:
- *   node scripts/shopctl.mjs status
- *   node scripts/shopctl.mjs audit [--export csv|json|md] [--out <filepath>]
- *   node scripts/shopctl.mjs order --user user01 --sku BULK-500 --qty 1 [--key <uuid>]
+ *   node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/shopctl.ts status
+ *   node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/shopctl.ts audit [--export csv|json|md] [--out <filepath>]
+ *   node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/shopctl.ts order --user user01 --sku BULK-500 --qty 1 [--key <uuid>]
  */
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import type {
+  AuditReport,
+  AuthLoginResponse,
+  AuthUserSummary,
+  CartResponse,
+  OrderConfirmationResponse,
+  TelemetrySnapshot,
+} from './tests/lib/probe.ts';
 
-const BASE_URL = (process.env.SHOP_URL ?? 'http://localhost:8080').replace(/\/$/, '');
+export type CliFlags = Record<string, string | undefined>;
+
+export interface ParsedCliArgs {
+  cmd: string;
+  flags: CliFlags;
+}
+
+interface LoginSession {
+  token: string;
+  user?: AuthUserSummary;
+  res: Response;
+}
+
+const BASE_URL = (process.env.SHOP_URL ?? 'http://localhost:8080').replace(
+  /\/$/,
+  '',
+);
 const ADMIN_EMAIL = process.env.SHOP_ADMIN_EMAIL ?? 'admin@pixeljinx.com';
 const ADMIN_PASS = process.env.SHOP_ADMIN_PASS ?? 'JinxAdmin123!';
 const DEFAULT_USER_PASS = process.env.SHOP_USER_PASS ?? 'Player123!';
 
-function parseArgs(argv) {
+function parseArgs(argv: readonly string[]): ParsedCliArgs {
   const [cmd = 'status', ...rest] = argv;
-  const flags = {};
+  const flags: CliFlags = {};
   for (let i = 0; i < rest.length; i++) {
     const token = rest[i];
     if (token.startsWith('--')) {
@@ -36,12 +60,12 @@ function parseArgs(argv) {
   return { cmd, flags };
 }
 
-function pad(str, len) {
+function pad(str: string | number | boolean | null | undefined, len: number): string {
   const s = String(str ?? '');
   return s.length >= len ? s.slice(0, len) : s + ' '.repeat(len - s.length);
 }
 
-function printHopHeaders(label, res) {
+function printHopHeaders(label: string, res: Response): void {
   console.log(`\n  [${label}] HTTP ${res.status}`);
   const keys = [
     'x-request-id',
@@ -64,11 +88,11 @@ function printHopHeaders(label, res) {
   }
 }
 
-async function cmdStatus() {
+async function cmdStatus(): Promise<void> {
   const res = await fetch(`${BASE_URL}/api/system/telemetry`, {
     headers: { Accept: 'application/json' },
   });
-  const snap = await res.json();
+  const snap = (await res.json()) as TelemetrySnapshot;
 
   console.log('================================================================================');
   console.log(' PIXEL JINX DISTRIBUTED CLUSTER TOPOLOGY STATUS');
@@ -113,7 +137,7 @@ async function cmdStatus() {
   console.log('================================================================================');
 }
 
-async function login(userOrEmail, password) {
+async function login(userOrEmail: string, password: string): Promise<LoginSession> {
   const res = await fetch(`${BASE_URL}/api/auth/login`, {
     method: 'POST',
     headers: {
@@ -126,11 +150,11 @@ async function login(userOrEmail, password) {
     const body = await res.text();
     throw new Error(`Login failed (${res.status}): ${body}`);
   }
-  const data = await res.json();
+  const data = (await res.json()) as AuthLoginResponse;
   return { token: data.token, user: data.user, res };
 }
 
-async function cmdAudit(flags) {
+async function cmdAudit(flags: CliFlags): Promise<void> {
   const { token } = await login(ADMIN_EMAIL, ADMIN_PASS);
   const exportFmt = (flags.export ?? '').toLowerCase();
 
@@ -151,7 +175,7 @@ async function cmdAudit(flags) {
   if (!res.ok) {
     throw new Error(`Audit endpoint returned ${res.status}: ${await res.text()}`);
   }
-  const rep = await res.json();
+  const rep = (await res.json()) as AuditReport;
 
   if (exportFmt === 'json') {
     const outPath = flags.out ?? path.resolve(`audit-report-${Date.now()}.json`);
@@ -216,14 +240,16 @@ async function cmdAudit(flags) {
   console.log('================================================================================');
 }
 
-async function cmdOrder(flags) {
+async function cmdOrder(flags: CliFlags): Promise<void> {
   const user = flags.user ?? 'user01';
   const pass = flags.password ?? DEFAULT_USER_PASS;
   const sku = flags.sku ?? 'BULK-500';
   const qty = Number(flags.qty ?? 1);
   const ikey = flags.key ?? crypto.randomUUID();
 
-  console.log(`[shopctl] Placing idempotent CLI order: user=${user} sku=${sku} qty=${qty} Idempotency-Key=${ikey}`);
+  console.log(
+    `[shopctl] Placing idempotent CLI order: user=${user} sku=${sku} qty=${qty} Idempotency-Key=${ikey}`,
+  );
 
   const { token, res: loginRes } = await login(user, pass);
   printHopHeaders('1. POST /api/auth/login', loginRes);
@@ -241,11 +267,11 @@ async function cmdOrder(flags) {
   if (!cartRes.ok) {
     throw new Error(`Cart stage failed: ${await cartRes.text()}`);
   }
-  const cart = await cartRes.json();
+  const cart = (await cartRes.json()) as CartResponse;
   const writeLsnAfterCart = cartRes.headers.get('x-write-lsn');
 
   // Causal Read-Your-Writes verification read with X-Min-LSN
-  const readHeaders = { Authorization: `Bearer ${token}` };
+  const readHeaders: Record<string, string> = { Authorization: `Bearer ${token}` };
   if (writeLsnAfterCart) readHeaders['X-Min-LSN'] = writeLsnAfterCart;
   const verifyCartRes = await fetch(`${BASE_URL}/api/cart`, { headers: readHeaders });
   printHopHeaders('3. GET /api/cart (with X-Min-LSN causal watermark)', verifyCartRes);
@@ -267,35 +293,49 @@ async function cmdOrder(flags) {
     }),
   });
   printHopHeaders('4. POST /api/orders', orderRes);
-  const body = await orderRes.json();
-  if (!orderRes.ok) {
+  const body = (await orderRes.json()) as OrderConfirmationResponse;
+  if (!orderRes.ok || !body.order) {
     throw new Error(`Order failed (${orderRes.status}): ${JSON.stringify(body)}`);
   }
 
   console.log('\n  Order Confirmed:');
   console.log(`    Order Number   : ${body.order.order_number}`);
   console.log(`    Total          : ${body.order.total} DZD (${body.order.total_cents} centimes)`);
-  console.log(`    Replayed?      : ${body.replayed}`);
+  console.log(`    Replayed?      : ${Boolean(body.replayed)}`);
   console.log(`    Served By App  : ${body.order.served_by}`);
   console.log(`    Primary DB IP  : ${body.order.accepted_by_db}`);
-  console.log(`    Commit WAL LSN : ${body.order.commit_lsn}`);
+  console.log(`    Commit WAL LSN : ${body.order.commit_lsn ?? '-'}`);
 }
 
-async function main() {
+function printUsage(): void {
+  console.log('Usage:');
+  console.log('  node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/shopctl.ts status');
+  console.log('  node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/shopctl.ts audit [--export csv|json|md] [--out file]');
+  console.log('  node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/shopctl.ts order --user user01 --sku BULK-500 --qty 1 [--key uuid]');
+}
+
+async function main(): Promise<void> {
   const { cmd, flags } = parseArgs(process.argv.slice(2));
+  if (
+    cmd === '--help' ||
+    cmd === '-h' ||
+    cmd === 'help' ||
+    flags.help === 'true'
+  ) {
+    printUsage();
+    return;
+  }
   if (cmd === 'status') await cmdStatus();
   else if (cmd === 'audit') await cmdAudit(flags);
   else if (cmd === 'order') await cmdOrder(flags);
   else {
-    console.log('Usage:');
-    console.log('  node scripts/shopctl.mjs status');
-    console.log('  node scripts/shopctl.mjs audit [--export csv|json|md] [--out file]');
-    console.log('  node scripts/shopctl.mjs order --user user01 --sku BULK-500 --qty 1 [--key uuid]');
+    printUsage();
     process.exit(1);
   }
 }
 
-main().catch((err) => {
-  console.error(`[shopctl] ERROR: ${err.message}`);
+main().catch((err: unknown) => {
+  const message = err instanceof Error ? err.message : String(err);
+  console.error(`[shopctl] ERROR: ${message}`);
   process.exit(1);
 });

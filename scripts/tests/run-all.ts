@@ -1,20 +1,32 @@
 #!/usr/bin/env node
 /**
- * run-all.mjs — Full Automated Chaos, Failover, Concurrency & Evidence Suite
+ * run-all.ts — Full Automated Chaos, Failover, Concurrency & Evidence Suite
  * Executes T1..T6 and writes evidence/<UTC_TIMESTAMP>/SUMMARY.md + CSVs + SVG charts.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { ensureEvidenceDir } from './lib/probe.mjs';
-import { runT1 } from './t1_app_resilience.mjs';
-import { runT2 } from './t2_db_failover_and_rpo.mjs';
-import { runT3 } from './t3_load_distribution_and_gray_failure.mjs';
-import { runT4 } from './t4_invariants_and_durability.mjs';
-import { runT5 } from './t5_stock_race.mjs';
-import { runT6 } from './t6_idempotency_storm.mjs';
+import {
+  ensureEvidenceDir,
+  type TestScenarioResult,
+} from './lib/probe.ts';
+import { runT1 } from './t1_app_resilience.ts';
+import { runT2 } from './t2_db_failover_and_rpo.ts';
+import { runT3 } from './t3_load_distribution_and_gray_failure.ts';
+import { runT4 } from './t4_invariants_and_durability.ts';
+import { runT5 } from './t5_stock_race.ts';
+import { runT6 } from './t6_idempotency_storm.ts';
 
-async function main() {
+type ScenarioRunner = (evidenceDir: string) => Promise<TestScenarioResult>;
+
+async function main(): Promise<void> {
+  if (process.argv.includes('--help') || process.argv.includes('-h')) {
+    console.log(
+      'Usage: node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/run-all.ts',
+    );
+    return;
+  }
+
   const dir = ensureEvidenceDir();
   console.log(`================================================================================`);
   console.log(` PIXEL JINX MASTER VERIFICATION & CHAOS EVIDENCE SUITE`);
@@ -22,8 +34,15 @@ async function main() {
   console.log(`   ${dir}`);
   console.log(`================================================================================`);
 
-  const results = [];
-  const runners = [runT3, runT5, runT6, runT1, runT2, runT4];
+  const results: TestScenarioResult[] = [];
+  const runners: readonly ScenarioRunner[] = [
+    runT3,
+    runT5,
+    runT6,
+    runT1,
+    runT2,
+    runT4,
+  ];
 
   for (const fn of runners) {
     const res = await fn(dir);
@@ -51,7 +70,8 @@ async function main() {
   console.log(`\n${summaryMd}\n`);
 }
 
-main().catch((err) => {
-  console.error(`\n[run-all] SUITE FAILED: ${err.message}`);
+main().catch((err: unknown) => {
+  const message = err instanceof Error ? err.message : String(err);
+  console.error(`\n[run-all] SUITE FAILED: ${message}`);
   process.exit(1);
 });

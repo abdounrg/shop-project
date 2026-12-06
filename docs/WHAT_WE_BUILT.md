@@ -79,5 +79,5 @@ Keeping the signature Pixel Jinx aesthetic, we elevated the UI for both shoppers
 
 5. **Epoch-Fenced Failover + Zero-Wipe `pg_rewind` Bidirectional Role Swap:**
    - Both DB containers use `restart: "no"` and run `pg-healthd.py` (`:8008`), plus an entrypoint anti-split-brain guard that refuses to start PostgreSQL if `/var/lib/postgresql/data/.fenced` exists.
-   - `promote-standby.mjs` writes `.fenced` onto the old primary's volume, promotes `pg-2` via `pg_promote(wait => true)` (`Timeline 1 → 2`), and Express auto-switches write traffic in < 2 seconds with zero app restarts.
-   - `rejoin-old-primary.mjs` runs isolated local crash recovery (`listen_addresses=''`) + `pg_rewind` (enabled by `wal_log_hints = on` and `--data-checksums`) to re-attach `pg-1` as a live Hot Standby streaming from `pg-2`.
+   - `promote-standby.ts` writes `.fenced` onto the old primary's volume, promotes `pg-2` via `pg_promote(wait => true)` (`Timeline 1 → 2`), and Express auto-switches write traffic in < 2 seconds with zero app restarts.
+   - `rejoin-old-primary.ts` runs isolated local crash recovery (`listen_addresses=''`) + `pg_rewind` (enabled by `wal_log_hints = on` and `--data-checksums`) to re-attach `pg-1` as a live Hot Standby streaming from `pg-2`.

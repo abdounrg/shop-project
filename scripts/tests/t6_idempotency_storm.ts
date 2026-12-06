@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * t6_idempotency_storm.mjs — PDF §4 Duplicate Order Submission Prevention
+ * t6_idempotency_storm.ts — PDF §4 Duplicate Order Submission Prevention
  *   1. Fires 25 concurrent identical POST /api/orders requests carrying the
  *      exact same UUID `Idempotency-Key`
  *   2. Asserts:
@@ -17,10 +17,23 @@ import path from 'node:path';
 import {
   BASE_URL,
   ensureEvidenceDir,
+  isDirectRun,
   loginUser,
-} from './lib/probe.mjs';
+  type CartResponse,
+  type OrderConfirmationResponse,
+  type ProductDetailResponse,
+  type TestScenarioResult,
+} from './lib/probe.ts';
 
-export async function runT6(evidenceDir = ensureEvidenceDir()) {
+interface StormAttemptResult {
+  status: number;
+  replayedHeader: boolean;
+  orderNumber: string | null;
+}
+
+export async function runT6(
+  evidenceDir: string = ensureEvidenceDir(),
+): Promise<TestScenarioResult> {
   console.log('\n================================================================================');
   console.log(' TEST T6 — 25-REQUEST CONCURRENT IDEMPOTENCY STORM & 422 PAYLOAD GUARD');
   console.log('================================================================================');
@@ -29,14 +42,15 @@ export async function runT6(evidenceDir = ensureEvidenceDir()) {
   const beforeProdRes = await fetch(`${BASE_URL}/api/products/BULK-500`, {
     headers: { 'X-Min-LSN': 'FF/FFFFFFFF' },
   });
-  const bulkBefore = (await beforeProdRes.json()).product;
+  const bulkBefore = ((await beforeProdRes.json()) as ProductDetailResponse)
+    .product;
 
   // Clear user50 cart and stage exact 2 units of BULK-500
-  const curCart = await (
+  const curCart = (await (
     await fetch(`${BASE_URL}/api/cart`, {
       headers: { Authorization: `Bearer ${token}` },
     })
-  ).json();
+  ).json()) as CartResponse;
   for (const item of curCart.items ?? []) {
     await fetch(`${BASE_URL}/api/cart/${item.product_id}`, {
       method: 'DELETE',
@@ -62,13 +76,15 @@ export async function runT6(evidenceDir = ensureEvidenceDir()) {
     expected_total_cents: bulkBefore.price_cents * 2,
   };
 
-  console.log(`[T6.1] Firing 25 concurrent identical POST /api/orders with Idempotency-Key=${sharedKey}...`);
-  let release;
-  const barrier = new Promise((r) => {
+  console.log(
+    `[T6.1] Firing 25 concurrent identical POST /api/orders with Idempotency-Key=${sharedKey}...`,
+  );
+  let release: () => void = () => undefined;
+  const barrier = new Promise<void>((r) => {
     release = r;
   });
 
-  const storm = Array.from({ length: 25 }, async () => {
+  const storm = Array.from({ length: 25 }, async (): Promise<StormAttemptResult> => {
     await barrier;
     const res = await fetch(`${BASE_URL}/api/orders`, {
       method: 'POST',
@@ -79,7 +95,7 @@ export async function runT6(evidenceDir = ensureEvidenceDir()) {
       },
       body: JSON.stringify(payload),
     });
-    const body = await res.json();
+    const body = (await res.json()) as OrderConfirmationResponse;
     return {
       status: res.status,
       replayedHeader: res.headers.get('idempotent-replayed') === 'true',
@@ -90,20 +106,29 @@ export async function runT6(evidenceDir = ensureEvidenceDir()) {
   release();
   const results = await Promise.all(storm);
 
-  const count201 = results.filter((r) => r.status === 201 && !r.replayedHeader).length;
+  const count201 = results.filter(
+    (r) => r.status === 201 && !r.replayedHeader,
+  ).length;
   const count200Replayed = results.filter(
     (r) => r.status === 200 && r.replayedHeader,
   ).length;
-  const uniqueOrderNumbers = new Set(results.map((r) => r.orderNumber).filter(Boolean));
+  const uniqueOrderNumbers = new Set<string>(
+    results
+      .map((r) => r.orderNumber)
+      .filter((ord): ord is string => typeof ord === 'string' && ord.length > 0),
+  );
 
   const afterProdRes = await fetch(`${BASE_URL}/api/products/BULK-500`, {
     headers: { 'X-Min-LSN': 'FF/FFFFFFFF' },
   });
-  const bulkAfter = (await afterProdRes.json()).product;
+  const bulkAfter = ((await afterProdRes.json()) as ProductDetailResponse)
+    .product;
   const stockDelta = bulkBefore.stock - bulkAfter.stock;
 
   // Test mutated payload reuse -> must reject with HTTP 422
-  console.log('[T6.2] Verifying HTTP 422 rejection when reusing Idempotency-Key with mutated payload...');
+  console.log(
+    '[T6.2] Verifying HTTP 422 rejection when reusing Idempotency-Key with mutated payload...',
+  );
   const mismatchRes = await fetch(`${BASE_URL}/api/orders`, {
     method: 'POST',
     headers: {
@@ -130,19 +155,29 @@ export async function runT6(evidenceDir = ensureEvidenceDir()) {
     `- **Shared \`Idempotency-Key\`:** \`${sharedKey}\``,
     `- **HTTP 201 Created:** **\`${count201}\`** (expected \`1\`)`,
     `- **HTTP 200 OK (\`Idempotent-Replayed: true\`):** **\`${count200Replayed}\`** (expected \`24\`)`,
-    `- **Unique Order Numbers Returned Across 25 Responses:** **\`${uniqueOrderNumbers.size}\`** (\`${[...uniqueOrderNumbers][0]}\`)`,
+    `- **Unique Order Numbers Returned Across 25 Responses:** **\`${uniqueOrderNumbers.size}\`** (\`${[...uniqueOrderNumbers][0] ?? '-'}\`)`,
     `- **Stock Decremented Once (\`qty = 2\`):** \`${bulkBefore.stock} -> ${bulkAfter.stock}\` (delta = \`${stockDelta}\`)`,
     `- **Mutated Payload Reuse Guard:** **\`HTTP ${mismatchRes.status}\`** (expected \`422 Unprocessable Content\`)`,
   ].join('\n');
 
-  fs.writeFileSync(path.join(evidenceDir, 't6_idempotency_storm.md'), md + '\n', 'utf-8');
+  fs.writeFileSync(
+    path.join(evidenceDir, 't6_idempotency_storm.md'),
+    md + '\n',
+    'utf-8',
+  );
   console.log(md);
   if (!passed) throw new Error('T6 failed idempotency storm assertions');
   return { name: 'T6 Idempotency Storm', passed };
 }
 
-if (process.argv[1]?.endsWith('t6_idempotency_storm.mjs')) {
-  runT6().catch((e) => {
+if (isDirectRun(import.meta.url)) {
+  if (process.argv.includes('--help') || process.argv.includes('-h')) {
+    console.log(
+      'Usage: node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/t6_idempotency_storm.ts',
+    );
+    process.exit(0);
+  }
+  runT6().catch((e: unknown) => {
     console.error(e);
     process.exit(1);
   });

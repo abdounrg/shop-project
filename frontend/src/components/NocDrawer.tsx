@@ -431,11 +431,9 @@ export function AuditReconciliationView() {
           Administrator Privilege Required for Ledger Reconciliation
         </div>
         <p className="text-[11px] text-[#9b95a4] max-w-md mx-auto">
-          Sign in with the store administrator account (
-          <code className="font-mono text-pink-300">admin@pixeljinx.com</code>)
-          to inspect the SHA-256 hash-chained{' '}
-          <code className="font-mono">stock_ledger</code>, verify conservation
-          invariants, and export CSV/JSON reconciliation reports.
+          Sign in with an administrator account to inspect the SHA-256
+          hash-chained <code className="font-mono">stock_ledger</code>, verify
+          conservation invariants, and export CSV/JSON reconciliation reports.
         </p>
         <button
           type="button"

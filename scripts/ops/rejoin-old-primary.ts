@@ -1,38 +1,57 @@
 #!/usr/bin/env node
 /**
- * rejoin-old-primary.mjs — Zero-Data-Wipe pg_rewind Re-Integration as Hot Standby
+ * rejoin-old-primary.ts — Zero-Data-Wipe pg_rewind Re-Integration as Hot Standby
  *
  * Usage:
- *   node scripts/ops/rejoin-old-primary.mjs [rejoin_node=pg-1] [current_primary=pg-2]
+ *   node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/ops/rejoin-old-primary.ts [rejoin_node=pg-1] [current_primary=pg-2]
  */
 
 import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export interface RejoinOldPrimaryResult {
+  rejoin: string;
+  primary: string;
+  replication: string;
+  durationMs: number;
+}
+
+interface ExecErrorWithStderr extends Error {
+  stderr?: Buffer | string;
+}
 
 const rejoinNode = process.argv[2] ?? 'pg-1';
-const currentPrimary = process.argv[3] ?? (rejoinNode === 'pg-1' ? 'pg-2' : 'pg-1');
+const currentPrimary =
+  process.argv[3] ?? (rejoinNode === 'pg-1' ? 'pg-2' : 'pg-1');
 const DB_NAME = process.env.POSTGRES_DB ?? 'shop';
 const PG_SUPER_PASS = process.env.POSTGRES_PASSWORD ?? 'postgres_super_2026';
 const REP_USER = process.env.REPLICATOR_USER ?? 'replicator';
 const REP_PASS = process.env.REPLICATOR_PASSWORD ?? 'replicator_secret_2026';
 
-function docker(args, allowFail = false) {
+function docker(args: readonly string[], allowFail = false): string {
   try {
     return execFileSync('docker', args, {
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
-  } catch (err) {
+  } catch (err: unknown) {
     if (allowFail) return '';
-    const stderr = err.stderr ? String(err.stderr).trim() : err.message;
+    const execErr = err as ExecErrorWithStderr;
+    const stderr = execErr?.stderr
+      ? String(execErr.stderr).trim()
+      : err instanceof Error
+        ? err.message
+        : String(err);
     throw new Error(`docker ${args.join(' ')} failed: ${stderr}`);
   }
 }
 
-function getNodeIp(node) {
+function getNodeIp(node: string): string {
   return node === 'pg-1' ? '10.10.30.21' : '10.10.30.22';
 }
 
-function getVolumeName(container) {
+function getVolumeName(container: string): string {
   const out = docker(
     [
       'inspect',
@@ -46,7 +65,7 @@ function getVolumeName(container) {
   return container === 'pg-1' ? 'pixel-jinx_pg1_data' : 'pixel-jinx_pg2_data';
 }
 
-function getDataNetwork(container) {
+function getDataNetwork(container: string): string {
   const out = docker(
     [
       'inspect',
@@ -59,14 +78,17 @@ function getDataNetwork(container) {
   return out || 'pixel-jinx_data_net';
 }
 
-function getDbImage(container) {
+function getDbImage(container: string): string {
   return (
     docker(['inspect', '-f', '{{.Config.Image}}', container], true) ||
     'postgres:16-alpine'
   );
 }
 
-export async function rejoinOldPrimary(rejoin = rejoinNode, primary = currentPrimary) {
+export async function rejoinOldPrimary(
+  rejoin: string = rejoinNode,
+  primary: string = currentPrimary,
+): Promise<RejoinOldPrimaryResult> {
   const t0 = performance.now();
   const primaryIp = getNodeIp(primary);
   const rejoinSlot = rejoin === 'pg-1' ? 'pg1_slot' : 'pg2_slot';
@@ -170,9 +192,25 @@ export async function rejoinOldPrimary(rejoin = rejoinNode, primary = currentPri
   return { rejoin, primary, replication: repRow, durationMs: elapsedMs };
 }
 
-if (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}` || process.argv[1]?.endsWith('rejoin-old-primary.mjs')) {
-  rejoinOldPrimary().catch((err) => {
-    console.error(`[rejoin-old-primary] FATAL: ${err.message}`);
+function isMain(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  return (
+    path.resolve(entry).toLowerCase() ===
+    fileURLToPath(import.meta.url).toLowerCase()
+  );
+}
+
+if (isMain()) {
+  if (rejoinNode === '--help' || rejoinNode === '-h') {
+    console.log(
+      'Usage: node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/ops/rejoin-old-primary.ts [rejoin_node=pg-1] [current_primary=pg-2]',
+    );
+    process.exit(0);
+  }
+  rejoinOldPrimary().catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`[rejoin-old-primary] FATAL: ${message}`);
     process.exit(1);
   });
 }

@@ -1,32 +1,57 @@
 #!/usr/bin/env node
 /**
- * promote-standby.mjs — Epoch-Fenced PostgreSQL 16 Standby Promotion
+ * promote-standby.ts — Epoch-Fenced PostgreSQL 16 Standby Promotion
  *
  * Usage:
- *   node scripts/ops/promote-standby.mjs [target_standby=pg-2] [old_primary=pg-1]
+ *   node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/ops/promote-standby.ts [target_standby=pg-2] [old_primary=pg-1]
  */
 
 import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { TelemetrySnapshot } from '../tests/lib/probe.ts';
+
+export interface PromoteStandbyResult {
+  standby: string;
+  oldPrimary: string;
+  timelineBefore: number;
+  timelineAfter: number;
+  walLsn: string;
+  durationMs: number;
+}
+
+interface ExecErrorWithStderr extends Error {
+  stderr?: Buffer | string;
+}
 
 const targetStandby = process.argv[2] ?? 'pg-2';
-const oldPrimary = process.argv[3] ?? (targetStandby === 'pg-2' ? 'pg-1' : 'pg-2');
-const BASE_URL = (process.env.SHOP_URL ?? 'http://localhost:8080').replace(/\/$/, '');
+const oldPrimary =
+  process.argv[3] ?? (targetStandby === 'pg-2' ? 'pg-1' : 'pg-2');
+const BASE_URL = (process.env.SHOP_URL ?? 'http://localhost:8080').replace(
+  /\/$/,
+  '',
+);
 const DB_NAME = process.env.POSTGRES_DB ?? 'shop';
 
-function docker(args, allowFail = false) {
+function docker(args: readonly string[], allowFail = false): string {
   try {
     return execFileSync('docker', args, {
       encoding: 'utf-8',
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
-  } catch (err) {
+  } catch (err: unknown) {
     if (allowFail) return '';
-    const stderr = err.stderr ? String(err.stderr).trim() : err.message;
+    const execErr = err as ExecErrorWithStderr;
+    const stderr = execErr?.stderr
+      ? String(execErr.stderr).trim()
+      : err instanceof Error
+        ? err.message
+        : String(err);
     throw new Error(`docker ${args.join(' ')} failed: ${stderr}`);
   }
 }
 
-function getVolumeName(container) {
+function getVolumeName(container: string): string {
   const out = docker(
     [
       'inspect',
@@ -40,14 +65,17 @@ function getVolumeName(container) {
   return container === 'pg-1' ? 'pixel-jinx_pg1_data' : 'pixel-jinx_pg2_data';
 }
 
-function getDbImage(container) {
+function getDbImage(container: string): string {
   return (
     docker(['inspect', '-f', '{{.Config.Image}}', container], true) ||
     'postgres:16-alpine'
   );
 }
 
-export async function promoteStandby(standby = targetStandby, oldPri = oldPrimary) {
+export async function promoteStandby(
+  standby: string = targetStandby,
+  oldPri: string = oldPrimary,
+): Promise<PromoteStandbyResult> {
   const tStart = performance.now();
   console.log('================================================================================');
   console.log(` EPOCH-FENCED STANDBY PROMOTION: ${standby} (fencing old primary: ${oldPri})`);
@@ -90,7 +118,8 @@ export async function promoteStandby(standby = targetStandby, oldPri = oldPrimar
     '-Atc',
     "SELECT pg_is_in_recovery() || '|' || COALESCE(pg_last_wal_receive_lsn()::text,'0/0') || '|' || COALESCE(pg_last_wal_replay_lsn()::text,'0/0') || '|' || (SELECT timeline_id FROM pg_control_checkpoint());",
   ]);
-  const [inRecBefore, recvLsn, replayLsn, tlBefore] = preInfo.split('|');
+  const [inRecBefore = '', recvLsn = '0/0', replayLsn = '0/0', tlBefore = '1'] =
+    preInfo.split('|');
   console.log(
     `      in_recovery=${inRecBefore} | receive_lsn=${recvLsn} | replay_lsn=${replayLsn} | timeline=${tlBefore}`,
   );
@@ -128,7 +157,7 @@ export async function promoteStandby(standby = targetStandby, oldPri = oldPrimar
     '-Atc',
     "SELECT pg_is_in_recovery() || '|' || pg_current_wal_lsn()::text || '|' || (SELECT timeline_id FROM pg_control_checkpoint());",
   ]);
-  const [inRecAfter, curLsn, tlAfter] = postInfo.split('|');
+  const [inRecAfter = '', curLsn = '0/0', tlAfter = '1'] = postInfo.split('|');
   if (inRecAfter !== 'f') {
     throw new Error(`Expected in_recovery='f' after promotion, got '${inRecAfter}'`);
   }
@@ -159,7 +188,7 @@ export async function promoteStandby(standby = targetStandby, oldPri = oldPrimar
         signal: AbortSignal.timeout(1500),
       });
       if (r.ok) {
-        const snap = await r.json();
+        const snap = (await r.json()) as TelemetrySnapshot;
         if (snap.mode === 'read_write' && snap.primary_node?.id === standby) {
           vipReady = true;
           break;
@@ -189,9 +218,25 @@ export async function promoteStandby(standby = targetStandby, oldPri = oldPrimar
   };
 }
 
-if (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}` || process.argv[1]?.endsWith('promote-standby.mjs')) {
-  promoteStandby().catch((err) => {
-    console.error(`[promote-standby] FATAL: ${err.message}`);
+function isMain(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  return (
+    path.resolve(entry).toLowerCase() ===
+    fileURLToPath(import.meta.url).toLowerCase()
+  );
+}
+
+if (isMain()) {
+  if (targetStandby === '--help' || targetStandby === '-h') {
+    console.log(
+      'Usage: node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/ops/promote-standby.ts [target_standby=pg-2] [old_primary=pg-1]',
+    );
+    process.exit(0);
+  }
+  promoteStandby().catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`[promote-standby] FATAL: ${message}`);
     process.exit(1);
   });
 }

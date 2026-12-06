@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * t5_stock_race.mjs — PDF §4 Negative-Stock Prevention Under 50-Buyer Contention
+ * t5_stock_race.ts — PDF §4 Negative-Stock Prevention Under 50-Buyer Contention
  *   Synchronizes 50 concurrent buyers (user01..user50) on an exact barrier racing
  *   for SKU `RACE-10` (stock = 10).
  *   Asserts:
@@ -17,17 +17,42 @@ import {
   BASE_URL,
   docker,
   ensureEvidenceDir,
+  isDirectRun,
   loginUser,
-} from './lib/probe.mjs';
+  type CartResponse,
+  type ProductDetailResponse,
+  type TestScenarioResult,
+} from './lib/probe.ts';
 
-export async function runT5(evidenceDir = ensureEvidenceDir()) {
+interface StagedBuyer {
+  email: string;
+  token: string;
+  ikey: string;
+}
+
+interface RaceOutcome {
+  email: string;
+  status: number;
+  latency_ms: number;
+  app_node: string;
+}
+
+export interface T5ScenarioResult extends TestScenarioResult {
+  created201: number;
+  conflict409: number;
+  finalStock: number;
+}
+
+export async function runT5(
+  evidenceDir: string = ensureEvidenceDir(),
+): Promise<T5ScenarioResult> {
   console.log('\n================================================================================');
   console.log(' TEST T5 — 50-BUYER BARRIER STOCK RACE ON SKU RACE-10 (STOCK = 10)');
   console.log('================================================================================');
 
   const adminToken = await loginUser('admin@pixeljinx.com', 'JinxAdmin123!');
   const prodRes = await fetch(`${BASE_URL}/api/products/RACE-10`);
-  const raceProd = (await prodRes.json()).product;
+  const raceProd = ((await prodRes.json()) as ProductDetailResponse).product;
 
   // Ensure RACE-10 starts at exact stock = 10 via ledger-backed admin endpoint if previously run
   if (raceProd.stock !== 10) {
@@ -42,9 +67,11 @@ export async function runT5(evidenceDir = ensureEvidenceDir()) {
     });
   }
 
-  console.log('[T5.1] Authenticating 50 buyers (user01..user50) & staging 1 × RACE-10 in each cart...');
-  const buyers = await Promise.all(
-    Array.from({ length: 50 }, async (_, i) => {
+  console.log(
+    '[T5.1] Authenticating 50 buyers (user01..user50) & staging 1 × RACE-10 in each cart...',
+  );
+  const buyers: StagedBuyer[] = await Promise.all(
+    Array.from({ length: 50 }, async (_, i): Promise<StagedBuyer> => {
       const tag = String(i + 1).padStart(2, '0');
       const email = `user${tag}@pixeljinx.com`;
       const token = await loginUser(email);
@@ -53,7 +80,7 @@ export async function runT5(evidenceDir = ensureEvidenceDir()) {
       const curCartRes = await fetch(`${BASE_URL}/api/cart`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const curCart = await curCartRes.json();
+      const curCart = (await curCartRes.json()) as CartResponse;
       for (const item of curCart.items ?? []) {
         await fetch(`${BASE_URL}/api/cart/${item.product_id}`, {
           method: 'DELETE',
@@ -70,7 +97,9 @@ export async function runT5(evidenceDir = ensureEvidenceDir()) {
         body: JSON.stringify({ quantity: 1 }),
       });
       if (!stageRes.ok) {
-        throw new Error(`Failed staging cart for ${email}: HTTP ${stageRes.status}`);
+        throw new Error(
+          `Failed staging cart for ${email}: HTTP ${stageRes.status}`,
+        );
       }
       return {
         email,
@@ -82,12 +111,12 @@ export async function runT5(evidenceDir = ensureEvidenceDir()) {
 
   // Synchronized barrier release!
   console.log('[T5.2] Releasing all 50 concurrent checkout requests on barrier...');
-  let releaseBarrier;
-  const barrier = new Promise((resolve) => {
+  let releaseBarrier: () => void = () => undefined;
+  const barrier = new Promise<void>((resolve) => {
     releaseBarrier = resolve;
   });
 
-  const tasks = buyers.map(async (b) => {
+  const tasks = buyers.map(async (b): Promise<RaceOutcome> => {
     await barrier;
     const t0 = performance.now();
     const res = await fetch(`${BASE_URL}/api/orders`, {
@@ -116,13 +145,16 @@ export async function runT5(evidenceDir = ensureEvidenceDir()) {
 
   const created201 = outcomes.filter((o) => o.status === 201).length;
   const conflict409 = outcomes.filter((o) => o.status === 409).length;
-  const otherStatuses = outcomes.filter((o) => o.status !== 201 && o.status !== 409);
+  const otherStatuses = outcomes.filter(
+    (o) => o.status !== 201 && o.status !== 409,
+  );
 
   // Verify final stock == 0 and 0 deadlocks in Postgres logs
   const afterRes = await fetch(`${BASE_URL}/api/products/RACE-10`, {
     headers: { 'X-Min-LSN': 'FF/FFFFFFFF' }, // force read from Primary for instant authoritative check
   });
-  const finalStock = (await afterRes.json()).product.stock;
+  const finalStock = ((await afterRes.json()) as ProductDetailResponse).product
+    .stock;
 
   const pg1Logs = docker(['logs', '--tail', '250', 'pg-1'], true);
   const pg2Logs = docker(['logs', '--tail', '250', 'pg-2'], true);
@@ -151,11 +183,23 @@ export async function runT5(evidenceDir = ensureEvidenceDir()) {
   fs.writeFileSync(path.join(evidenceDir, 't5_stock_race.md'), md + '\n', 'utf-8');
   console.log(md);
   if (!passed) throw new Error('T5 failed stock race assertions');
-  return { name: 'T5 50-Buyer Stock Race', passed, created201, conflict409, finalStock };
+  return {
+    name: 'T5 50-Buyer Stock Race',
+    passed,
+    created201,
+    conflict409,
+    finalStock,
+  };
 }
 
-if (process.argv[1]?.endsWith('t5_stock_race.mjs')) {
-  runT5().catch((e) => {
+if (isDirectRun(import.meta.url)) {
+  if (process.argv.includes('--help') || process.argv.includes('-h')) {
+    console.log(
+      'Usage: node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/t5_stock_race.ts',
+    );
+    process.exit(0);
+  }
+  runT5().catch((e: unknown) => {
     console.error(e);
     process.exit(1);
   });

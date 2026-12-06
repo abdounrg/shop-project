@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { ProductCard } from '../components/ProductCard';
 import { exchangeRates } from '../services/preferences';
@@ -12,9 +12,12 @@ interface HeroSlide {
   subtitle: string;
   image?: string;
   price?: number;
+  previousPrice?: number;
   platform?: string;
   category: string;
   tag: string;
+  icon?: string;
+  theme?: string;
   productId?: number;
 }
 
@@ -41,6 +44,8 @@ export function ShopPage() {
   const [maximumPrice, setMaximumPrice] = useState('');
   const [inStockOnly, setInStockOnly] = useState(false);
   const [heroIndex, setHeroIndex] = useState(0);
+  const [heroPaused, setHeroPaused] = useState(false);
+  const [failedHeroImages, setFailedHeroImages] = useState<Record<string, boolean>>({});
   const [storeNews, setStoreNews] = useState<StorefrontNewsItem[]>(getStorefrontNews);
 
   useEffect(() => {
@@ -49,48 +54,83 @@ export function ShopPage() {
     return () => window.removeEventListener(STOREFRONT_NEWS_EVENT, refreshNews);
   }, []);
 
-  const heroSlides = useMemo<HeroSlide[]>(() => {
+  const candidateHeroSlides = useMemo<HeroSlide[]>(() => {
     if (storeNews.length > 0) {
       return storeNews.map((story) => {
         const product = products.find((candidate) => candidate.id === story.productId);
         return {
           id: story.id,
           title: story.title,
-          subtitle: story.subtitle,
+          subtitle: story.subtitle || product?.description || '',
           image: story.image || product?.image,
           price: product?.price,
+          previousPrice: product?.previousPrice,
           platform: product?.platform,
           category: product?.category ?? 'LATEST NEWS',
-          tag: product?.tag ?? 'NEWS',
+          tag: product?.tag ?? 'FEATURED',
+          icon: product?.icon ?? '✦',
+          theme: product?.theme ?? 'violet',
           productId: product?.id,
         };
-      }).filter((story) => Boolean(story.image));
+      });
     }
-    const newArrivals = products
-      .filter((product) => product.category !== 'Lab Fixtures' && product.tag.toLowerCase().includes('new'))
+    const candidates = products
+      .filter((product) => product.category !== 'Lab Fixtures' && Boolean(product.image))
       .sort((a, b) => (a.featured_rank ?? 100) - (b.featured_rank ?? 100));
-    const fallback = products.filter((product) => product.category !== 'Lab Fixtures');
-    return (newArrivals.length ? newArrivals : fallback).slice(0, 4).map((product) => ({
+    return candidates.slice(0, 8).map((product) => ({
       id: String(product.id),
       title: product.name,
-      subtitle: '',
+      subtitle: product.description,
       image: product.image,
       price: product.price,
+      previousPrice: product.previousPrice,
       platform: product.platform,
       category: product.category,
       tag: product.tag,
+      icon: product.icon,
+      theme: product.theme,
       productId: product.id,
     }));
   }, [products, storeNews]);
-  const activeHero = heroSlides.length > 0 ? heroSlides[heroIndex % heroSlides.length] : null;
 
   useEffect(() => {
-    if (heroSlides.length < 2) return;
+    for (const slide of candidateHeroSlides) {
+      if (!slide.image || failedHeroImages[slide.image] !== undefined) continue;
+      const img = new Image();
+      img.referrerPolicy = 'no-referrer';
+      const url = slide.image;
+      img.onload = () => {
+        setFailedHeroImages((prev) =>
+          prev[url] === false ? prev : { ...prev, [url]: false },
+        );
+      };
+      img.onerror = () => {
+        setFailedHeroImages((prev) => ({ ...prev, [url]: true }));
+      };
+      img.src = url;
+    }
+  }, [candidateHeroSlides, failedHeroImages]);
+
+  const heroSlides = useMemo<HeroSlide[]>(() => {
+    if (storeNews.length > 0) return candidateHeroSlides;
+    const valid = candidateHeroSlides.filter(
+      (slide) => !slide.image || failedHeroImages[slide.image] !== true,
+    );
+    return (valid.length > 0 ? valid : candidateHeroSlides).slice(0, 5);
+  }, [candidateHeroSlides, failedHeroImages, storeNews.length]);
+
+  const activeHero = heroSlides.length > 0 ? heroSlides[heroIndex % heroSlides.length] : null;
+  const activeHeroImageOk = Boolean(
+    activeHero?.image && failedHeroImages[activeHero.image] !== true,
+  );
+
+  useEffect(() => {
+    if (heroSlides.length < 2 || heroPaused) return;
     const timer = window.setInterval(() => {
       setHeroIndex((current) => (current + 1) % heroSlides.length);
-    }, 6500);
+    }, 6000);
     return () => window.clearInterval(timer);
-  }, [heroSlides.length]);
+  }, [heroSlides.length, heroPaused]);
 
   const visibleBase = useMemo(
     () => products.filter((product) => product.category !== 'Lab Fixtures'),
@@ -189,74 +229,166 @@ export function ShopPage() {
         </motion.div>
 
         <motion.div
-          initial={{ opacity: 0, scale: 0.96 }}
+          initial={{ opacity: 0, scale: 0.97 }}
           animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.5, delay: 0.08 }}
-          className="hero-art"
+          transition={{ duration: 0.5, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
+          className={`hero-art ${activeHero?.theme ?? 'violet'}`}
+          onMouseEnter={() => setHeroPaused(true)}
+          onMouseLeave={() => setHeroPaused(false)}
         >
           <div className="hero-glow" />
-          {activeHero?.image && (
-            <AnimatePresence mode="wait">
-              <motion.img
+          <AnimatePresence mode="wait">
+            {activeHero && (
+              <motion.div
                 key={activeHero.id}
-                className="hero-feature-art"
-                src={activeHero.image}
-                alt=""
-                initial={{ opacity: 0, scale: 1.04 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.45 }}
-              />
-            </AnimatePresence>
-          )}
-          <motion.div
-            animate={{ rotate: [-30, -24, -30] }}
-            transition={{ duration: 8, repeat: Infinity, ease: 'easeInOut' }}
-            className="hero-ring ring-one"
-          />
-          <motion.div
-            animate={{ rotate: [30, 23, 30] }}
-            transition={{ duration: 9, repeat: Infinity, ease: 'easeInOut' }}
-            className="hero-ring ring-two"
-          />
-          <motion.div
-            animate={{ y: [0, -8, 0], rotate: [-12, -9, -12] }}
-            transition={{ duration: 5.2, repeat: Infinity, ease: 'easeInOut' }}
-            className="hero-object"
-          >
-            ✦
-          </motion.div>
-          <div className="hero-note note-top">
-            {t('LATEST IN STORE')} <b>{String(heroSlides.length ? (heroIndex % heroSlides.length) + 1 : 1).padStart(2, '0')} / {String(Math.max(heroSlides.length, 1)).padStart(2, '0')}</b>
-          </div>
-          <div className="hero-note note-bottom">
-            <span className="hero-feature-eyebrow">{activeHero ? t(activeHero.category) + ' · ' + t(activeHero.tag) : t('SELECTED FOR YOU')}</span>
-            <button type="button" className="hero-feature-title" onClick={() => activeHero?.productId && openProductDetail(activeHero.productId)} disabled={!activeHero?.productId}>
-              {activeHero?.title ?? ''}
-            </button>
-            {activeHero?.price !== undefined && <span>{money(activeHero.price)}</span>}
-          </div>
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+                className="hero-stage"
+              >
+                {activeHeroImageOk && activeHero.image && (
+                  <img
+                    className="hero-backdrop-art"
+                    src={activeHero.image}
+                    alt=""
+                    aria-hidden="true"
+                    referrerPolicy="no-referrer"
+                    onError={() =>
+                      setFailedHeroImages((prev) => ({
+                        ...prev,
+                        [activeHero.image!]: true,
+                      }))
+                    }
+                  />
+                )}
+
+                <div className="hero-stage-copy">
+                  <div className="hero-stage-badges">
+                    <span className="hero-badge-pill is-accent">
+                      {t(activeHero.tag)}
+                    </span>
+                    <span className="hero-badge-pill">
+                      {t(activeHero.category)}
+                    </span>
+                    {activeHero.platform && (
+                      <span className="hero-badge-pill is-muted">
+                        {activeHero.platform}
+                      </span>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    className="hero-feature-title"
+                    onClick={() =>
+                      activeHero.productId && openProductDetail(activeHero.productId)
+                    }
+                    disabled={!activeHero.productId}
+                  >
+                    {activeHero.title}
+                  </button>
+
+                  {activeHero.subtitle && (
+                    <p className="hero-feature-desc">
+                      {t(activeHero.subtitle)}
+                    </p>
+                  )}
+
+                  <div className="hero-stage-footer">
+                    {activeHero.price !== undefined && (
+                      <div className="hero-price-group">
+                        <strong>{money(activeHero.price)}</strong>
+                        {activeHero.previousPrice && (
+                          <del>{money(activeHero.previousPrice)}</del>
+                        )}
+                      </div>
+                    )}
+                    {activeHero.productId && (
+                      <button
+                        type="button"
+                        className="hero-cta-pill"
+                        onClick={() => openProductDetail(activeHero.productId!)}
+                      >
+                        {t('View details')} <ArrowUpRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className="hero-stage-poster"
+                  onClick={() =>
+                    activeHero.productId && openProductDetail(activeHero.productId)
+                  }
+                  disabled={!activeHero.productId}
+                  aria-label={activeHero.title}
+                >
+                  {activeHeroImageOk && activeHero.image ? (
+                    <img
+                      src={activeHero.image}
+                      alt={activeHero.title}
+                      referrerPolicy="no-referrer"
+                      draggable={false}
+                      onError={() =>
+                        setFailedHeroImages((prev) => ({
+                          ...prev,
+                          [activeHero.image!]: true,
+                        }))
+                      }
+                    />
+                  ) : (
+                    <div className="hero-poster-fallback">
+                      <span>{activeHero.icon ?? '✦'}</span>
+                      <b>{activeHero.title}</b>
+                    </div>
+                  )}
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           {heroSlides.length > 1 && (
             <div className="hero-carousel-controls">
               <div className="hero-carousel-dots">
                 {heroSlides.map((slide, index) => (
-                  <button key={slide.id} type="button" className={index === heroIndex % heroSlides.length ? 'is-active' : ''} onClick={() => setHeroIndex(index)} aria-label={t('Show ') + slide.title} />
+                  <button
+                    key={slide.id}
+                    type="button"
+                    className={
+                      index === heroIndex % heroSlides.length ? 'is-active' : ''
+                    }
+                    onClick={() => setHeroIndex(index)}
+                    aria-label={t('Show ') + slide.title}
+                  />
                 ))}
               </div>
               <div className="hero-carousel-arrows">
-                <button type="button" onClick={() => setHeroIndex((current) => (current - 1 + heroSlides.length) % heroSlides.length)} aria-label={t('Previous item')}><ChevronLeft /></button>
-                <button type="button" onClick={() => setHeroIndex((current) => (current + 1) % heroSlides.length)} aria-label={t('Next item')}><ChevronRight /></button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setHeroIndex(
+                      (current) =>
+                        (current - 1 + heroSlides.length) % heroSlides.length,
+                    )
+                  }
+                  aria-label={t('Previous item')}
+                >
+                  <ChevronLeft />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setHeroIndex((current) => (current + 1) % heroSlides.length)
+                  }
+                  aria-label={t('Next item')}
+                >
+                  <ChevronRight />
+                </button>
               </div>
             </div>
           )}
-          <motion.div
-            whileHover={{ rotate: 22, scale: 1.08 }}
-            className="hero-sticker"
-          >
-            JUST
-            <br />
-            IN<span>↗</span>
-          </motion.div>
         </motion.div>
       </section>
 
@@ -388,9 +520,9 @@ export function ShopPage() {
             {Array.from({ length: 8 }).map((_, i) => (
               <div
                 key={i}
-                className="rounded-[10px] border border-white/10 bg-[#1a191e] overflow-hidden animate-pulse"
+                className="rounded-[12px] border border-white/10 bg-[#18171e] overflow-hidden animate-pulse"
               >
-                <div className="aspect-[1/1.12] bg-white/[0.04]" />
+                <div className="aspect-[4/4.5] bg-white/[0.04]" />
                 <div className="p-3.5 space-y-2.5">
                   <div className="h-2.5 w-20 bg-white/10 rounded" />
                   <div className="h-3.5 w-3/4 bg-white/10 rounded" />
@@ -400,8 +532,8 @@ export function ShopPage() {
             ))}
           </div>
         ) : filteredProducts.length > 0 ? (
-          <motion.div layout className="product-grid">
-            <AnimatePresence mode="popLayout">
+          <motion.div layout="position" className="product-grid">
+            <AnimatePresence initial={false}>
               {filteredProducts.map((product, idx) => (
                 <ProductCard key={product.id} product={product} index={idx} />
               ))}

@@ -1,0 +1,17 @@
+{
+  "name": "pixel-jinx-scripts",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "status": "node --experimental-strip-types --no-warnings=ExperimentalWarning shopctl.ts status",
+    "audit": "node --experimental-strip-types --no-warnings=ExperimentalWarning shopctl.ts audit",
+    "test-all": "node --experimental-strip-types --no-warnings=ExperimentalWarning tests/run-all.ts",
+    "demo": "node --experimental-strip-types --no-warnings=ExperimentalWarning demo.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "typescript": "~5.7.3"
+  }
+}
