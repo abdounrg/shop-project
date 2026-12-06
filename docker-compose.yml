@@ -1,0 +1,251 @@
+name: pixel-jinx
+
+# =============================================================================
+# PIXEL JINX — DISTRIBUTED ONLINE SHOPPING PLATFORM (M1-RSE)
+# Strict 3-Zone Segmented Multi-Tier Topology:
+#   Zone 1: edge_net (10.10.10.0/24) — Edge Router, VRRP HAProxy Pair, Stateless Web UI
+#   Zone 2: app_net  (10.10.20.0/24, internal) — Stateless Express.js Application Fabric
+#   Zone 3: data_net (10.10.30.0/24, internal) — Isolated Replicated PostgreSQL 16 Zone
+# =============================================================================
+
+services:
+  # ---------------------------------------------------------------------------
+  # Upstream L2 Gateway Router (Host :8080 -> Floating VRRP VIP 10.10.10.100:80)
+  # ---------------------------------------------------------------------------
+  edge-router:
+    build: ./backend/gateway/edge-router
+    container_name: edge-router
+    hostname: edge-router
+    restart: unless-stopped
+    ports:
+      - "${HOST_HTTP_PORT:-8080}:80"
+    networks:
+      edge_net:
+        ipv4_address: 10.10.10.254
+    depends_on:
+      - lb-1
+      - lb-2
+
+  # ---------------------------------------------------------------------------
+  # Tier 0 — Active-Standby HAProxy 3.0 + Keepalived Unicast VRRP Pair
+  # Shares Floating Virtual IP 10.10.10.100 via Gratuitous ARP
+  # ---------------------------------------------------------------------------
+  lb-1:
+    build: ./backend/gateway/lb
+    container_name: lb-1
+    hostname: lb-1
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+      - NET_BROADCAST
+    sysctls:
+      - net.ipv4.ip_nonlocal_bind=1
+    environment:
+      LB_ID: lb-1
+      VRRP_STATE: MASTER
+      VRRP_PRIORITY: "150"
+      UNICAST_SRC_IP: 10.10.10.2
+      UNICAST_PEER_IP: 10.10.10.3
+      VIP_ADDR: 10.10.10.100
+    ports:
+      - "${LB1_STATS_PORT:-8404}:8404"
+    networks:
+      edge_net:
+        ipv4_address: 10.10.10.2
+      app_net:
+        ipv4_address: 10.10.20.2
+    depends_on:
+      - web-1
+      - web-2
+      - app-1
+      - app-2
+
+  lb-2:
+    build: ./backend/gateway/lb
+    container_name: lb-2
+    hostname: lb-2
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+      - NET_BROADCAST
+    sysctls:
+      - net.ipv4.ip_nonlocal_bind=1
+    environment:
+      LB_ID: lb-2
+      VRRP_STATE: BACKUP
+      VRRP_PRIORITY: "100"
+      UNICAST_SRC_IP: 10.10.10.3
+      UNICAST_PEER_IP: 10.10.10.2
+      VIP_ADDR: 10.10.10.100
+    ports:
+      - "${LB2_STATS_PORT:-8405}:8404"
+    networks:
+      edge_net:
+        ipv4_address: 10.10.10.3
+      app_net:
+        ipv4_address: 10.10.20.3
+    depends_on:
+      - web-1
+      - web-2
+      - app-1
+      - app-2
+
+  # ---------------------------------------------------------------------------
+  # Tier 1 — Stateless Frontend Web Servers (edge_net ONLY; zero DB/app direct route)
+  # ---------------------------------------------------------------------------
+  web-1:
+    build: ./frontend
+    container_name: web-1
+    hostname: web-1
+    restart: unless-stopped
+    environment:
+      WEB_ID: web-1
+    networks:
+      edge_net:
+        ipv4_address: 10.10.10.11
+
+  web-2:
+    build: ./frontend
+    container_name: web-2
+    hostname: web-2
+    restart: unless-stopped
+    environment:
+      WEB_ID: web-2
+    networks:
+      edge_net:
+        ipv4_address: 10.10.10.12
+
+  # ---------------------------------------------------------------------------
+  # Tier 2 — Stateless Node.js + Express.js Application Servers
+  # Dual-homed across app_net (10.10.20.0/24) and data_net (10.10.30.0/24)
+  # ---------------------------------------------------------------------------
+  app-1:
+    build: ./backend/api
+    container_name: app-1
+    hostname: app-1
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    environment:
+      APP_ID: app-1
+      PORT: "8000"
+      DB_NAME: "${POSTGRES_DB:-shop}"
+      DB_USER: "${APP_DB_USER:-shop_app}"
+      DB_PASSWORD: "${APP_DB_PASSWORD:-shop_app_secret_2026}"
+      DB_NODES: "pg-1@10.10.30.21:5432:8008,pg-2@10.10.30.22:5432:8008"
+      LB_NODES: "lb-1@10.10.20.2:8404,lb-2@10.10.20.3:8404"
+      JWT_SECRET: "${JWT_SECRET:-pixel-jinx-distributed-jwt-hs256-secret-2026}"
+    networks:
+      app_net:
+        ipv4_address: 10.10.20.11
+      data_net:
+        ipv4_address: 10.10.30.11
+    depends_on:
+      - pg-1
+      - pg-2
+
+  app-2:
+    build: ./backend/api
+    container_name: app-2
+    hostname: app-2
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    environment:
+      APP_ID: app-2
+      PORT: "8000"
+      DB_NAME: "${POSTGRES_DB:-shop}"
+      DB_USER: "${APP_DB_USER:-shop_app}"
+      DB_PASSWORD: "${APP_DB_PASSWORD:-shop_app_secret_2026}"
+      DB_NODES: "pg-1@10.10.30.21:5432:8008,pg-2@10.10.30.22:5432:8008"
+      LB_NODES: "lb-1@10.10.20.2:8404,lb-2@10.10.20.3:8404"
+      JWT_SECRET: "${JWT_SECRET:-pixel-jinx-distributed-jwt-hs256-secret-2026}"
+    networks:
+      app_net:
+        ipv4_address: 10.10.20.12
+      data_net:
+        ipv4_address: 10.10.30.12
+    depends_on:
+      - pg-1
+      - pg-2
+
+  # ---------------------------------------------------------------------------
+  # Tier 3 — Replicated PostgreSQL 16 + Hash-Chained Ledger + Epoch Fencing
+  # CRITICAL ANTI-SPLIT-BRAIN RULE: restart: "no" — crashed DB nodes must NEVER
+  # auto-restart without operator fencing & pg_rewind timeline reconciliation!
+  # ---------------------------------------------------------------------------
+  pg-1:
+    build: ./backend/database
+    container_name: pg-1
+    hostname: pg-1
+    restart: "no"
+    entrypoint: ["/usr/local/bin/entrypoint-primary.sh"]
+    environment:
+      NODE_ID: pg-1
+      NODE_IP: 10.10.30.21
+      PGDATA: /var/lib/postgresql/data
+      POSTGRES_DB: "${POSTGRES_DB:-shop}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres_super_2026}"
+      APP_DB_USER: "${APP_DB_USER:-shop_app}"
+      APP_DB_PASSWORD: "${APP_DB_PASSWORD:-shop_app_secret_2026}"
+      REPLICATOR_USER: "${REPLICATOR_USER:-replicator}"
+      REPLICATOR_PASSWORD: "${REPLICATOR_PASSWORD:-replicator_secret_2026}"
+    volumes:
+      - pg1_data:/var/lib/postgresql/data
+    networks:
+      data_net:
+        ipv4_address: 10.10.30.21
+
+  pg-2:
+    build: ./backend/database
+    container_name: pg-2
+    hostname: pg-2
+    restart: "no"
+    entrypoint: ["/usr/local/bin/entrypoint-standby.sh"]
+    environment:
+      NODE_ID: pg-2
+      NODE_IP: 10.10.30.22
+      PRIMARY_HOST: 10.10.30.21
+      REPLICATION_SLOT: pg2_slot
+      PGDATA: /var/lib/postgresql/data
+      POSTGRES_DB: "${POSTGRES_DB:-shop}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres_super_2026}"
+      REPLICATOR_USER: "${REPLICATOR_USER:-replicator}"
+      REPLICATOR_PASSWORD: "${REPLICATOR_PASSWORD:-replicator_secret_2026}"
+    volumes:
+      - pg2_data:/var/lib/postgresql/data
+    networks:
+      data_net:
+        ipv4_address: 10.10.30.22
+    depends_on:
+      - pg-1
+
+networks:
+  edge_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.10.10.0/24
+          gateway: 10.10.10.1
+
+  app_net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.10.20.0/24
+          gateway: 10.10.20.1
+
+  data_net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.10.30.0/24
+          gateway: 10.10.30.1
+
+volumes:
+  pg1_data:
+  pg2_data:
