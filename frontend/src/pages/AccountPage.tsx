@@ -104,12 +104,7 @@ export function AccountPage() {
         ← {t('Back to store')}
       </a>
 
-      <motion.section
-        initial={{ opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.32 }}
-        className={`login-card ${user ? 'profile-card' : ''}`}
-      >
+      <section className={`login-card ${user ? 'profile-card' : ''}`}>
         <div className="login-brand">
           <Brand />
         </div>
@@ -338,7 +333,7 @@ export function AccountPage() {
             </div>
           </>
         )}
-      </motion.section>
+      </section>
     </main>
   );
 }

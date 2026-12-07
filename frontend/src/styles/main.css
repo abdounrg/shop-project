@@ -20,7 +20,7 @@
 html { scroll-behavior: smooth; }
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; background: var(--bg); overflow-x: hidden; }
-.route-transition-shell { min-height: calc(100vh - 150px); will-change: opacity, transform; }
+.route-transition-shell { min-height: calc(100vh - 150px); }
 button, input, select { font: inherit; }
 button { color: inherit; }
 a { color: inherit; text-decoration: none; }

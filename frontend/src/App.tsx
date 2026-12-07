@@ -1,5 +1,4 @@
 import { useEffect } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import { StoreProvider, useStore } from './context/StoreContext';
 import { Header } from './components/Header';
 import { DegradedBanner } from './components/DegradedBanner';
@@ -112,18 +111,9 @@ function AppShell() {
     <>
       <Header />
       {user?.role !== 'admin' && <DegradedBanner />}
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.div
-          key={viewKey}
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -6 }}
-          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-          className="route-transition-shell"
-        >
-          {renderPage()}
-        </motion.div>
-      </AnimatePresence>
+      <div key={viewKey} className="route-transition-shell">
+        {renderPage()}
+      </div>
       <Footer />
       <ToastStack />
     </>

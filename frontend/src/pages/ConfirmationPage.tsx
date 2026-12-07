@@ -24,12 +24,7 @@ export function ConfirmationPage() {
   }
 
   return (
-    <motion.main
-      initial={{ opacity: 0, scale: 0.96 }}
-      animate={{ opacity: 1, scale: 1 }}
-      transition={{ duration: 0.35 }}
-      className="confirmation-shell"
-    >
+    <main className="confirmation-shell">
       <motion.div
         initial={{ scale: 0 }}
         animate={{ scale: 1 }}
@@ -136,6 +131,6 @@ export function ConfirmationPage() {
           {t('Continue browsing')}
         </button>
       </div>
-    </motion.main>
+    </main>
   );
 }

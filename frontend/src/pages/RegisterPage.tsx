@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { motion } from 'framer-motion';
 import { Loader2 } from 'lucide-react';
 import { Brand } from '../components/Brand';
 import { useStore } from '../context/StoreContext';
@@ -40,11 +39,7 @@ export function RegisterPage() {
         ← {t('Back to sign in')}
       </a>
 
-      <motion.section
-        initial={{ opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="login-card"
-      >
+      <section className="login-card">
         <div className="login-brand">
           <Brand />
         </div>
@@ -131,7 +126,7 @@ export function RegisterPage() {
             {t('Sign in →')}
           </button>
         </div>
-      </motion.section>
+      </section>
     </main>
   );
 }

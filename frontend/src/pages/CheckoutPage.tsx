@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { motion } from 'framer-motion';
 import { ArrowLeft, ArrowRight, MapPin, ShieldCheck, Truck } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { communesByWilaya, wilayas } from '../data/locations';
@@ -80,11 +79,7 @@ export function CheckoutPage() {
   };
 
   return (
-    <motion.main
-      className="page-shell checkout-page"
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-    >
+    <main className="page-shell checkout-page">
       <div className="page-heading checkout-heading">
         <div>
           <div className="eyebrow">{t('SECURE CHECKOUT')}</div>
@@ -234,6 +229,6 @@ export function CheckoutPage() {
           <p className="checkout-terms"><ShieldCheck className="w-3.5 h-3.5" />{t('Your order will be reserved after you place it. The store will contact you to confirm delivery.')}</p>
         </aside>
       </form>
-    </motion.main>
+    </main>
   );
 }

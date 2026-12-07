@@ -58,10 +58,7 @@ export function ProductDetailPage({ product }: { product: Product }) {
   };
 
   return (
-    <motion.main
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3 }}
+    <main
       className="page-shell detail-shell"
       aria-labelledby="product-title"
     >
@@ -234,6 +231,6 @@ export function ProductDetailPage({ product }: { product: Product }) {
         </section>
       </div>
       <ProductReviews productId={product.id} />
-    </motion.main>
+    </main>
   );
 }
