@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Activity,
   BarChart3,
   Boxes,
   Download,
@@ -12,9 +11,6 @@ import {
   MessageSquare,
   Newspaper,
   Plus,
-  RefreshCw,
-  Settings,
-  ShieldCheck,
   ShoppingBag,
   Trash2,
   Users,
@@ -30,7 +26,6 @@ import {
   TopologyMatrixView,
 } from '../components/NocDrawer';
 import { useStore } from '../context/StoreContext';
-import { exchangeRates } from '../services/preferences';
 import { compressImage } from '../utils/image';
 import type { AdminSection, Order, OrderStatus, Product, ProductDetails } from '../types';
 
@@ -41,15 +36,12 @@ const NAV_ITEMS: Array<{
   badge?: string;
 }> = [
   { id: 'overview', label: 'Overview', Icon: Home },
-  { id: 'noc', label: 'Cluster & NOC', Icon: Activity, badge: 'LIVE' },
-  { id: 'audit', label: 'Ledger & Audit', Icon: ShieldCheck, badge: 'SHA256' },
   { id: 'orders', label: 'Orders', Icon: ShoppingBag },
   { id: 'news', label: 'Storefront news', Icon: Newspaper },
   { id: 'inventory', label: 'Products & stock', Icon: Boxes },
   { id: 'customers', label: 'Customers', Icon: Users },
   { id: 'support', label: 'Support inbox', Icon: MessageSquare },
   { id: 'reports', label: 'Reports', Icon: BarChart3 },
-  { id: 'settings', label: 'Settings', Icon: Settings },
 ];
 
 const NEXT_ORDER_STATUSES: Record<string, OrderStatus[]> = {
@@ -77,6 +69,7 @@ export function AdminPage() {
     products,
     adminOrders,
     adminCustomers,
+    adminDataError,
     refreshAdminData,
     updateOrderStatus,
     createCatalogProduct,
@@ -97,20 +90,10 @@ export function AdminPage() {
   const [orderQuery, setOrderQuery] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState('all');
   const [lowStockOnly, setLowStockOnly] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
 
   if (!user || user.role !== 'admin') {
     return null;
   }
-
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    try {
-      await refreshAdminData();
-    } finally {
-      setRefreshing(false);
-    }
-  };
 
   const headings: Record<AdminSection, string> = {
     overview: t('Dashboard'),
@@ -122,12 +105,13 @@ export function AdminPage() {
     customers: t('Customers'),
     support: t('Support inbox'),
     reports: t('Reports'),
-    settings: t('Settings'),
   };
 
   const stockTotal = products.reduce((s, p) => s + p.stock, 0);
-  const completedOrders = adminOrders.filter((order) => order.status === 'delivered');
-  const totalRevenueCents = completedOrders.reduce((s, order) => s + order.total_cents, 0);
+  const revenueOrders = adminOrders.filter(
+    (order) => !['cancelled', 'refunded'].includes(order.status),
+  );
+  const totalRevenueCents = revenueOrders.reduce((s, order) => s + order.total_cents, 0);
   const lowStockProducts = products.filter((p) => p.stock <= 5);
 
   // 7-day SVG chart series
@@ -140,7 +124,9 @@ export function AdminPage() {
       d.setDate(firstDay.getDate() + index);
       return { date: d, totalDzd: 0 };
     });
-    for (const order of adminOrders.filter((item) => item.status === 'delivered')) {
+    for (const order of adminOrders.filter(
+      (item) => !['cancelled', 'refunded'].includes(item.status),
+    )) {
       const d = new Date(order.createdAt);
       d.setHours(0, 0, 0, 0);
       const bucket = days.find((item) => item.date.getTime() === d.getTime());
@@ -331,16 +317,6 @@ export function AdminPage() {
             <LogOut className="w-3.5 h-3.5" />
             {t('Sign out')}
           </button>
-          <div className="admin-profile">
-            <span className="admin-avatar">
-              {user.name.slice(0, 1).toUpperCase()}
-            </span>
-            <span>
-              <b>{user.name}</b>
-              <small>{t('Store administrator')}</small>
-            </span>
-            <span className="profile-dots">···</span>
-          </div>
         </div>
       </aside>
 
@@ -352,16 +328,6 @@ export function AdminPage() {
             <b>{headings[adminSection]}</b>
           </div>
           <div className="admin-top-actions">
-            <button
-              type="button"
-              onClick={handleRefresh}
-              className="px-2.5 py-1 rounded-md border border-white/15 bg-white/5 hover:bg-white/10 text-[9.5px] text-[#dcd6e4] cursor-pointer inline-flex items-center gap-1.5"
-            >
-              <RefreshCw
-                className={`w-3 h-3 ${refreshing ? 'animate-spin' : ''}`}
-              />
-              Sync DB
-            </button>
             <PreferenceControls className="admin-preferences" />
             <span className="admin-top-divider" />
             <span className="admin-top-user">
@@ -375,6 +341,19 @@ export function AdminPage() {
         </header>
 
         <main className="admin-content">
+          {adminDataError && (
+            <div className="admin-empty" role="alert">
+              <b>{t('Could not load admin data')}</b>
+              <small>{adminDataError}</small>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => void refreshAdminData()}
+              >
+                {t('Try again')}
+              </button>
+            </div>
+          )}
           {adminSection === 'overview' && (
             <>
               <div className="admin-welcome-row">
@@ -401,11 +380,11 @@ export function AdminPage() {
               <div className="admin-metrics">
                 <article className="admin-metric">
                   <div>
-                    <span>TOTAL REVENUE</span>
+                    <span>TOTAL ORDER VALUE</span>
                     <i className="metric-icon pink">↗</i>
                   </div>
                   <strong>{cents(totalRevenueCents)}</strong>
-                  <small>Across {adminOrders.length} customer orders</small>
+                  <small>Across {revenueOrders.length} active orders</small>
                 </article>
                 <article className="admin-metric">
                   <div>
@@ -532,30 +511,52 @@ export function AdminPage() {
                       View all →
                     </button>
                   </div>
-                  <div className="max-h-[210px] overflow-y-auto pr-1">
+                  <div className="max-h-[280px] overflow-y-auto pr-1">
                     {lowStockProducts.length > 0 ? (
-                      lowStockProducts.map((product) => (
-                        <div key={product.id} className="low-stock-row">
-                          <span
-                            className={`inventory-icon ${product.theme} text-[10px] font-bold`}
-                          >
-                            {product.icon}
-                          </span>
-                          <span className="low-stock-copy">
-                            <b>{product.name}</b>
-                            <small>
-                              {product.sku} · {t(product.category)}
-                            </small>
-                          </span>
-                          <span
-                            className={`low-stock-count ${
-                              product.stock === 0 ? 'empty' : ''
-                            }`}
-                          >
-                            {product.stock} left
-                          </span>
-                        </div>
-                      ))
+                      lowStockProducts.map((product) => {
+                        const image = product.image ?? product.images?.[0];
+                        return (
+                          <div key={product.id} className="low-stock-row">
+                            <span
+                              className={`inventory-icon ${product.theme}`}
+                              aria-hidden="true"
+                            >
+                              {image ? (
+                                <>
+                                  <span className="inventory-image-fallback">
+                                    {product.icon}
+                                  </span>
+                                  <img
+                                    src={image}
+                                    alt=""
+                                    loading="lazy"
+                                    decoding="async"
+                                    referrerPolicy="no-referrer"
+                                    onError={(event) => {
+                                      event.currentTarget.style.display = 'none';
+                                    }}
+                                  />
+                                </>
+                              ) : (
+                                product.icon
+                              )}
+                            </span>
+                            <span className="low-stock-copy">
+                              <b>{product.name}</b>
+                              <small>
+                                {product.sku} · {t(product.category)}
+                              </small>
+                            </span>
+                            <span
+                              className={`low-stock-count ${
+                                product.stock === 0 ? 'empty' : ''
+                              }`}
+                            >
+                              {product.stock} left
+                            </span>
+                          </div>
+                        );
+                      })
                     ) : (
                       <div className="no-alerts">
                         All products have healthy stock.
@@ -836,7 +837,7 @@ export function AdminPage() {
                 <div>
                   <div className="eyebrow">CUSTOMER DIRECTORY</div>
                   <h1>{t('Customers')}</h1>
-                  <p>Customer accounts and confirmed order activity.</p>
+                  <p>Customer accounts and active order activity.</p>
                 </div>
               </div>
               <section className="admin-panel">
@@ -855,7 +856,7 @@ export function AdminPage() {
                           <th>EMAIL</th>
                           <th>USERNAME</th>
                           <th>ORDERS</th>
-                          <th>TOTAL SPENT</th>
+                          <th>ORDER VALUE</th>
                           <th>LAST ORDER</th>
                         </tr>
                       </thead>
@@ -926,7 +927,7 @@ export function AdminPage() {
               </div>
 
               {(() => {
-                const units = completedOrders.reduce(
+                const units = revenueOrders.reduce(
                   (sum, o) =>
                     sum + o.items.reduce((n, it) => n + it.quantity, 0),
                   0,
@@ -934,7 +935,7 @@ export function AdminPage() {
                 const top = products
                   .map((product) => ({
                     product,
-                    sold: completedOrders.reduce(
+                    sold: revenueOrders.reduce(
                       (sum, o) =>
                         sum +
                         (o.items.find((i) => i.product_id === product.id)
@@ -948,16 +949,16 @@ export function AdminPage() {
                   <>
                     <div className="report-cards">
                       <article>
-                        <span>DELIVERED ORDER VALUE</span>
+                        <span>ORDER VALUE</span>
                         <strong>{cents(totalRevenueCents)}</strong>
                         <small>
-                          Across {completedOrders.length} delivered orders
+                          Across {revenueOrders.length} active orders
                         </small>
                       </article>
                       <article>
                         <span>UNITS SOLD</span>
                         <strong>{units}</strong>
-                        <small>Across delivered orders</small>
+                        <small>Across active orders</small>
                       </article>
                       <article>
                         <span>TOP PRODUCT</span>
@@ -1005,91 +1006,8 @@ export function AdminPage() {
             </>
           )}
 
-          {adminSection === 'settings' && (
-            <>
-              <div className="admin-welcome-row">
-                <div>
-                  <div className="eyebrow">PREFERENCES &amp; STANDARDS</div>
-                  <h1>{t('Settings')}</h1>
-                  <p>{t('Admin profile and storefront preferences.')}</p>
-                </div>
-              </div>
-              <section className="admin-panel settings-card">
-                <div className="settings-heading">
-                  <span className="admin-avatar large">
-                    {user.name.slice(0, 1).toUpperCase()}
-                  </span>
-                  <div>
-                    <h2>{t('Administrator profile')}</h2>
-                    <p>{t('Store administrator')}</p>
-                  </div>
-                </div>
-                <div className="setting-line">
-                  <span>
-                    <b>{t('Display name')}</b>
-                    <small>Your name in the dashboard.</small>
-                  </span>
-                  <strong>{user.name}</strong>
-                </div>
-                <div className="setting-line">
-                  <span>
-                    <b>{t('Email address')}</b>
-                    <small>Your account email.</small>
-                  </span>
-                  <strong>{user.email}</strong>
-                </div>
-                <div className="setting-line">
-                  <span>
-                    <b>{t('Store currency')}</b>
-                    <small>{t('Prices displayed to shoppers.')}</small>
-                  </span>
-                  <strong>DZD (canonical integer centimes), USD, EUR</strong>
-                </div>
-                <div className="setting-line">
-                  <span>
-                    <b>IETF &amp; Wire Standards</b>
-                    <small>OpenAPI 3.1, RFC 9457 Problem Details, OpenMetrics.</small>
-                  </span>
-                  <div className="flex items-center gap-3 font-mono text-[9px]">
-                    <a
-                      href="/api/openapi.json"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-pink-300 hover:underline"
-                    >
-                      /api/openapi.json ↗
-                    </a>
-                    <a
-                      href="/metrics"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-purple-300 hover:underline"
-                    >
-                      /metrics ↗
-                    </a>
-                  </div>
-                </div>
-                <p className="exchange-rate-note">
-                  Display conversion reference: Bank of Algeria rates published{' '}
-                  {exchangeRates.asOf}.{' '}
-                  <a
-                    href={exchangeRates.source}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    View current rates
-                  </a>
-                  . Values are for display only.
-                </p>
-              </section>
-            </>
-          )}
         </main>
 
-        <footer className="admin-footer">
-          PIXEL JINX ADMIN{' '}
-          <span>Distributed Systems &amp; Network Administration Workspace</span>
-        </footer>
       </div>
 
       {/* Product Editor Modal */}

@@ -18,4 +18,7 @@ CREATE INDEX IF NOT EXISTS idx_support_tickets_user_created
 CREATE INDEX IF NOT EXISTS idx_support_tickets_status_created
     ON support_tickets (status, created_at ASC);
 
+GRANT SELECT, INSERT, UPDATE, DELETE ON support_tickets TO shop_app;
+GRANT USAGE, SELECT ON SEQUENCE support_tickets_id_seq TO shop_app;
+
 COMMIT;

@@ -1,10 +1,46 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { CircleHelp, Cpu, Database, GitCommitHorizontal } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 
+function OrderItemArtwork({
+  image,
+  name,
+  icon,
+}: {
+  image?: string;
+  name: string;
+  icon: string;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  if (!image || failed) {
+    return <span className="order-emoji text-[10px] font-bold">{icon}</span>;
+  }
+
+  return (
+    <img
+      className="order-emoji order-product-image"
+      src={image}
+      alt={name}
+      loading="lazy"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 export function OrdersPage() {
-  const { user, orders, refreshOrders, navigate, cents, date, t } = useStore();
+  const {
+    user,
+    orders,
+    ordersError,
+    products,
+    refreshOrders,
+    navigate,
+    cents,
+    date,
+    t,
+  } = useStore();
 
   useEffect(() => {
     if (user) {
@@ -55,7 +91,19 @@ export function OrdersPage() {
         </button>
       </div>
 
-      {orders.length > 0 ? (
+      {ordersError ? (
+        <div className="empty-state" role="alert">
+          <h3>{t('Could not load orders')}</h3>
+          <p>{ordersError}</p>
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => void refreshOrders()}
+          >
+            {t('Try again')}
+          </button>
+        </div>
+      ) : orders.length > 0 ? (
         <div className="orders-list">
           {orders.map((order, idx) => (
             <motion.article
@@ -75,7 +123,7 @@ export function OrdersPage() {
                   <strong className="mono text-pink-300">{order.id}</strong>
                 </div>
                 <div>
-                  <span className="muted-label">{t('TOTAL')}</span>
+                  <span className="muted-label">{t('ITEMS SUBTOTAL')}</span>
                   <strong>{cents(order.total_cents)}</strong>
                 </div>
                 <span className="status-pill ml-auto">
@@ -100,15 +148,30 @@ export function OrdersPage() {
                   <span className="muted-label">{t('DELIVERY TO')}</span>
                   <strong>{order.fulfillment.commune}, {order.fulfillment.wilaya}</strong>
                   <small>{order.fulfillment.phone} · {t('Cash on delivery')}</small>
+                  <small>
+                    {t('Estimated delivery fee')}:{' '}
+                    {typeof order.fulfillment.delivery_fee_cents === 'number'
+                      ? cents(order.fulfillment.delivery_fee_cents)
+                      : t('Not recorded')}
+                  </small>
+                  {typeof order.fulfillment.delivery_fee_cents === 'number' && (
+                    <small>
+                      {t('Estimated total due at delivery')}:{' '}
+                      {cents(order.total_cents + order.fulfillment.delivery_fee_cents)}
+                    </small>
+                  )}
+                  <small>{t(order.fulfillment.delivery_fee_note)}</small>
                 </div>
               )}
 
               <div className="order-card-body">
                 {order.items.map((item) => (
                   <div key={`${order.id}-${item.productId}`} className="order-product">
-                    <span className="order-emoji text-[10px] font-bold">
-                      {item.icon}
-                    </span>
+                    <OrderItemArtwork
+                      image={products.find((product) => product.id === item.product_id)?.image}
+                      name={item.name}
+                      icon={item.icon}
+                    />
                     <span>{item.name}</span>
                     <code className="text-[9px] font-mono text-[#7c7686]">
                       {item.sku}

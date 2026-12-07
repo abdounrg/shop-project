@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  assertDestructiveTestAllowed,
   BASE_URL,
   docker,
   ensureEvidenceDir,
@@ -21,6 +22,7 @@ import {
   loginUser,
   type CartResponse,
   type ProductDetailResponse,
+  TEST_ORDER_FULFILLMENT,
   type TestScenarioResult,
 } from './lib/probe.ts';
 
@@ -46,6 +48,12 @@ export interface T5ScenarioResult extends TestScenarioResult {
 export async function runT5(
   evidenceDir: string = ensureEvidenceDir(),
 ): Promise<T5ScenarioResult> {
+  if (!process.env.LOAD_TEST_BYPASS_TOKEN) {
+    throw new Error(
+      'T5 needs LOAD_TEST_BYPASS_TOKEN to authenticate 50 test buyers under the login rate limit.',
+    );
+  }
+
   console.log('\n================================================================================');
   console.log(' TEST T5 — 50-BUYER BARRIER STOCK RACE ON SKU RACE-10 (STOCK = 10)');
   console.log('================================================================================');
@@ -129,6 +137,7 @@ export async function runT5(
       body: JSON.stringify({
         expected_items: [{ product_id: raceProd.id, quantity: 1 }],
         expected_total_cents: raceProd.price_cents,
+        fulfillment: TEST_ORDER_FULFILLMENT,
       }),
     });
     await res.arrayBuffer();
@@ -195,10 +204,11 @@ export async function runT5(
 if (isDirectRun(import.meta.url)) {
   if (process.argv.includes('--help') || process.argv.includes('-h')) {
     console.log(
-      'Usage: node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/t5_stock_race.ts',
+      'Usage: set SHOP_ALLOW_DESTRUCTIVE_TESTS=1, then run node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/t5_stock_race.ts --confirm-destructive',
     );
     process.exit(0);
   }
+  assertDestructiveTestAllowed();
   runT5().catch((e: unknown) => {
     console.error(e);
     process.exit(1);

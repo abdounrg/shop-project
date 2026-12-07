@@ -18,7 +18,7 @@ services:
     hostname: edge-router
     restart: unless-stopped
     ports:
-      - "${HOST_HTTP_PORT:-8080}:80"
+      - "${HOST_BIND_ADDRESS:-127.0.0.1}:${HOST_HTTP_PORT:-8080}:80"
     networks:
       edge_net:
         ipv4_address: 10.10.10.254
@@ -43,13 +43,16 @@ services:
       - net.ipv4.ip_nonlocal_bind=1
     environment:
       LB_ID: lb-1
+      APP_ENV: "${APP_ENV:-development}"
+      LOAD_TEST_BYPASS_TOKEN: "${LOAD_TEST_BYPASS_TOKEN:-}"
+      LOAD_TEST_BYPASS_ENABLED: "${LOAD_TEST_BYPASS_TOKEN:+true}"
       VRRP_STATE: MASTER
       VRRP_PRIORITY: "150"
       UNICAST_SRC_IP: 10.10.10.2
       UNICAST_PEER_IP: 10.10.10.3
       VIP_ADDR: 10.10.10.100
     ports:
-      - "${LB1_STATS_PORT:-8404}:8404"
+      - "${HOST_STATS_BIND_ADDRESS:-127.0.0.1}:${LB1_STATS_PORT:-8404}:8404"
     networks:
       edge_net:
         ipv4_address: 10.10.10.2
@@ -74,13 +77,16 @@ services:
       - net.ipv4.ip_nonlocal_bind=1
     environment:
       LB_ID: lb-2
+      APP_ENV: "${APP_ENV:-development}"
+      LOAD_TEST_BYPASS_TOKEN: "${LOAD_TEST_BYPASS_TOKEN:-}"
+      LOAD_TEST_BYPASS_ENABLED: "${LOAD_TEST_BYPASS_TOKEN:+true}"
       VRRP_STATE: BACKUP
       VRRP_PRIORITY: "100"
       UNICAST_SRC_IP: 10.10.10.3
       UNICAST_PEER_IP: 10.10.10.2
       VIP_ADDR: 10.10.10.100
     ports:
-      - "${LB2_STATS_PORT:-8405}:8404"
+      - "${HOST_STATS_BIND_ADDRESS:-127.0.0.1}:${LB2_STATS_PORT:-8405}:8404"
     networks:
       edge_net:
         ipv4_address: 10.10.10.3
@@ -134,6 +140,7 @@ services:
       DB_NAME: "${POSTGRES_DB:-shop}"
       DB_USER: "${APP_DB_USER:-shop_app}"
       DB_PASSWORD: "${APP_DB_PASSWORD:-shop_app_secret_2026}"
+      APP_ENV: "${APP_ENV:-development}"
       DB_NODES: "pg-1@10.10.30.21:5432:8008,pg-2@10.10.30.22:5432:8008"
       LB_NODES: "lb-1@10.10.20.2:8404,lb-2@10.10.20.3:8404"
       JWT_SECRET: "${JWT_SECRET:-pixel-jinx-distributed-jwt-hs256-secret-2026}"
@@ -159,6 +166,7 @@ services:
       DB_NAME: "${POSTGRES_DB:-shop}"
       DB_USER: "${APP_DB_USER:-shop_app}"
       DB_PASSWORD: "${APP_DB_PASSWORD:-shop_app_secret_2026}"
+      APP_ENV: "${APP_ENV:-development}"
       DB_NODES: "pg-1@10.10.30.21:5432:8008,pg-2@10.10.30.22:5432:8008"
       LB_NODES: "lb-1@10.10.20.2:8404,lb-2@10.10.20.3:8404"
       JWT_SECRET: "${JWT_SECRET:-pixel-jinx-distributed-jwt-hs256-secret-2026}"
@@ -188,10 +196,14 @@ services:
       PGDATA: /var/lib/postgresql/data
       POSTGRES_DB: "${POSTGRES_DB:-shop}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres_super_2026}"
+      APP_ENV: "${APP_ENV:-development}"
       APP_DB_USER: "${APP_DB_USER:-shop_app}"
       APP_DB_PASSWORD: "${APP_DB_PASSWORD:-shop_app_secret_2026}"
       REPLICATOR_USER: "${REPLICATOR_USER:-replicator}"
       REPLICATOR_PASSWORD: "${REPLICATOR_PASSWORD:-replicator_secret_2026}"
+      SEED_ADMIN_EMAIL: "${SEED_ADMIN_EMAIL:-}"
+      SEED_ADMIN_PASSWORD: "${SEED_ADMIN_PASSWORD:-}"
+      SEED_ADMIN_NAME: "${SEED_ADMIN_NAME:-Store Administrator}"
     volumes:
       - pg1_data:/var/lib/postgresql/data
     networks:
@@ -212,6 +224,8 @@ services:
       PGDATA: /var/lib/postgresql/data
       POSTGRES_DB: "${POSTGRES_DB:-shop}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres_super_2026}"
+      APP_ENV: "${APP_ENV:-development}"
+      APP_DB_PASSWORD: "${APP_DB_PASSWORD:-shop_app_secret_2026}"
       REPLICATOR_USER: "${REPLICATOR_USER:-replicator}"
       REPLICATOR_PASSWORD: "${REPLICATOR_PASSWORD:-replicator_secret_2026}"
     volumes:

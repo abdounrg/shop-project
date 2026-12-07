@@ -8,7 +8,7 @@ export function Footer() {
       <div className="footer-brand">
         PIXEL <span>JINX</span>
       </div>
-      <p>{t('Games, gear and digital gift cards.')}</p>
+      <p>{t('Games and digital gift cards.')}</p>
       <a href="#support" onClick={(event) => { event.preventDefault(); navigate('support'); }}>{t('Contact support')}</a>
       <span>© {new Date().getFullYear()}</span>
       {false && user?.role === 'admin' && <button

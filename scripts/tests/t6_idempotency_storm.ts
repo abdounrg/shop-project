@@ -15,6 +15,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  assertDestructiveTestAllowed,
   BASE_URL,
   ensureEvidenceDir,
   isDirectRun,
@@ -22,6 +23,7 @@ import {
   type CartResponse,
   type OrderConfirmationResponse,
   type ProductDetailResponse,
+  TEST_ORDER_FULFILLMENT,
   type TestScenarioResult,
 } from './lib/probe.ts';
 
@@ -74,6 +76,7 @@ export async function runT6(
   const payload = {
     expected_items: [{ product_id: bulkBefore.id, quantity: 2 }],
     expected_total_cents: bulkBefore.price_cents * 2,
+    fulfillment: TEST_ORDER_FULFILLMENT,
   };
 
   console.log(
@@ -139,6 +142,7 @@ export async function runT6(
     body: JSON.stringify({
       expected_items: [{ product_id: bulkBefore.id, quantity: 9 }],
       expected_total_cents: bulkBefore.price_cents * 9,
+      fulfillment: TEST_ORDER_FULFILLMENT,
     }),
   });
 
@@ -173,10 +177,11 @@ export async function runT6(
 if (isDirectRun(import.meta.url)) {
   if (process.argv.includes('--help') || process.argv.includes('-h')) {
     console.log(
-      'Usage: node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/t6_idempotency_storm.ts',
+      'Usage: set SHOP_ALLOW_DESTRUCTIVE_TESTS=1, then run node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/t6_idempotency_storm.ts --confirm-destructive',
     );
     process.exit(0);
   }
+  assertDestructiveTestAllowed();
   runT6().catch((e: unknown) => {
     console.error(e);
     process.exit(1);

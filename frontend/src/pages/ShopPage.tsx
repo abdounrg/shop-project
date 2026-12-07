@@ -4,7 +4,9 @@ import { ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { ProductCard } from '../components/ProductCard';
 import { exchangeRates } from '../services/preferences';
-import { getStorefrontNews, STOREFRONT_NEWS_EVENT, type StorefrontNewsItem } from '../services/storefront-news';
+import { getStorefrontNews, saveStorefrontNews, STOREFRONT_NEWS_EVENT } from '../services/storefront-news';
+import { api } from '../services/api-client';
+import type { StorefrontNewsItem } from '../types';
 
 interface HeroSlide {
   id: string;
@@ -21,10 +23,26 @@ interface HeroSlide {
   productId?: number;
 }
 
+function platformKey(platform: string): string {
+  const normalized = platform.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (normalized.startsWith('xbox ') || normalized === 'xbox') return 'xbox';
+  if (normalized === 'ps5' || normalized === 'playstation 5') return 'ps5';
+  return normalized;
+}
+
+function platformLabel(platform: string): string {
+  const key = platformKey(platform);
+  if (key === 'xbox') return 'Xbox';
+  if (key === 'ps5') return 'PS5';
+  return platform.trim().replace(/\s+/g, ' ');
+}
+
 export function ShopPage() {
   const {
     products,
     loadingCatalog,
+    catalogError,
+    refreshCatalog,
     category,
     setCategory,
     sort,
@@ -47,6 +65,20 @@ export function ShopPage() {
   const [heroPaused, setHeroPaused] = useState(false);
   const [failedHeroImages, setFailedHeroImages] = useState<Record<string, boolean>>({});
   const [storeNews, setStoreNews] = useState<StorefrontNewsItem[]>(getStorefrontNews);
+
+  useEffect(() => {
+    let active = true;
+    void api.getStorefrontNews().then((stories) => {
+      if (!active) return;
+      setStoreNews(stories);
+      if (stories.length > 0) saveStorefrontNews(stories);
+    }).catch((error: unknown) => {
+      console.error('Could not load storefront stories from the store.', error);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const refreshNews = () => setStoreNews(getStorefrontNews());
@@ -147,16 +179,31 @@ export function ShopPage() {
   }, [products]);
 
   const platformOptions = useMemo(() => {
-    const platforms = new Set<string>();
+    const platforms = new Map<string, string>();
     for (const product of products) {
-      if (product.category === 'Lab Fixtures') continue;
+      if (product.category !== 'Games') continue;
       for (const platform of (product.platform ?? '').split(/[\\/,+]/)) {
-        const value = platform.trim();
-        if (value) platforms.add(value);
+        const label = platformLabel(platform);
+        const key = platformKey(platform);
+        if (key && !platforms.has(key)) platforms.set(key, label);
       }
     }
-    return ['All platforms', ...Array.from(platforms).sort()];
+    return ['All platforms', ...Array.from(platforms.values()).sort()];
   }, [products]);
+
+  useEffect(() => {
+    if (!platformOptions.includes(selectedPlatform)) {
+      setSelectedPlatform('All platforms');
+    }
+  }, [platformOptions, selectedPlatform]);
+
+  const matchesPlatform = (product: (typeof visibleBase)[number]) =>
+    selectedPlatform === 'All platforms' ||
+    product.category === 'Gift Cards' ||
+    (product.category === 'Games' &&
+      (product.platform ?? '')
+        .split(/[\\/,+]/)
+        .some((platform) => platformKey(platform) === platformKey(selectedPlatform)));
 
   const filteredProducts = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -166,7 +213,7 @@ export function ShopPage() {
     let list = visibleBase.filter(
       (p) =>
         (category === 'All products' || p.category === category) &&
-        (selectedPlatform === 'All platforms' || (p.platform ?? '').toLowerCase().includes(selectedPlatform.toLowerCase())) &&
+        matchesPlatform(p) &&
         (!inStockOnly || p.stock > 0) &&
         (min === null || p.price >= min) &&
         (max === null || p.price <= max) &&
@@ -184,6 +231,7 @@ export function ShopPage() {
   const recentlyViewed = recentlyViewedProductIds
     .map((id) => products.find((product) => product.id === id))
     .filter((product): product is NonNullable<typeof product> => Boolean(product))
+    .filter(matchesPlatform)
     .slice(0, 4);
 
   return (
@@ -196,16 +244,16 @@ export function ShopPage() {
           className="hero-copy"
         >
           <div className="eyebrow">
-            <span className="live-dot" /> PIXEL JINX / GAMES &amp; GEAR
+            <span className="live-dot" /> PIXEL JINX / GAMES &amp; GIFT CARDS
           </div>
           <h1>
             {t('Play more.')}
             <br />
-            <span>{t('Level up your setup.')}</span>
+            <span>{t('Level up your game.')}</span>
           </h1>
           <p>
             {t(
-              'Discover games, digital gift cards, PC gear, audio, accessories and more in one place.',
+              'Shop games and digital gift cards in one place.',
             )}
           </p>
           <motion.button
@@ -222,10 +270,6 @@ export function ShopPage() {
             {t('Explore the collection ')}
             <span>↘</span>
           </motion.button>
-          <div className="hero-footnote">
-            <span>✳</span>{' '}
-            {t('Your next favorite game or gear starts here')}
-          </div>
         </motion.div>
 
         <motion.div
@@ -392,24 +436,6 @@ export function ShopPage() {
         </motion.div>
       </section>
 
-      <div className="trust-strip">
-        <span>
-          <b>✦</b> {t('Games')} &amp; {t('Gift Cards').toLowerCase()}
-        </span>
-        <i />
-        <span>
-          <b>◷</b> {t('Order history')}
-        </span>
-        <i />
-        <span>
-          <b>⌁</b> HA Distributed Cluster
-        </span>
-        <i />
-        <span>
-          <b>◎</b> Algerian dinar pricing
-        </span>
-      </div>
-
       {recentlyViewed.length > 0 && (
         <section className="recently-viewed-section" aria-label={t('Recently viewed')}>
           <div className="recently-viewed-heading">
@@ -515,6 +541,15 @@ export function ShopPage() {
           </label>
         </div>
 
+        {catalogError && (
+          <div className="catalog-fetch-error" role="status">
+            <span>{t('Could not fetch the latest catalog. You can retry now.')}</span>
+            <button type="button" onClick={() => void refreshCatalog()}>
+              {t('Retry')}
+            </button>
+          </div>
+        )}
+
         {loadingCatalog ? (
           <div className="product-grid">
             {Array.from({ length: 8 }).map((_, i) => (
@@ -532,13 +567,11 @@ export function ShopPage() {
             ))}
           </div>
         ) : filteredProducts.length > 0 ? (
-          <motion.div layout="position" className="product-grid">
-            <AnimatePresence initial={false}>
-              {filteredProducts.map((product, idx) => (
-                <ProductCard key={product.id} product={product} index={idx} />
-              ))}
-            </AnimatePresence>
-          </motion.div>
+          <div className="product-grid">
+            {filteredProducts.map((product, idx) => (
+              <ProductCard key={product.id} product={product} index={idx} />
+            ))}
+          </div>
         ) : (
           <div className="empty-state">
             <span>⌕</span>

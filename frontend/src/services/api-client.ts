@@ -10,7 +10,9 @@ import type {
   OrderStatus,
   Product,
   ProductReview,
+  SupportCategory,
   SupportTicket,
+  StorefrontNewsItem,
 } from '../types';
 
 const STORAGE_KEYS = {
@@ -182,11 +184,32 @@ class DistributedApiClient {
     }
 
     const t0 = performance.now();
-    const resp = await fetch(path, {
-      method,
-      headers,
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    });
+    const maxAttempts = method === 'GET' ? 3 : 1;
+    let resp: Response;
+    for (let attempt = 0; ; attempt += 1) {
+      const controller = new AbortController();
+      const timeout = method === 'GET'
+        ? window.setTimeout(() => controller.abort(), 5000)
+        : null;
+      try {
+        resp = await fetch(path, {
+          method,
+          headers,
+          body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+          signal: controller.signal,
+        });
+      } catch (error) {
+        if (attempt + 1 >= maxAttempts) throw error;
+        await new Promise((resolve) => window.setTimeout(resolve, 250 * (attempt + 1)));
+        continue;
+      } finally {
+        if (timeout !== null) window.clearTimeout(timeout);
+      }
+
+      const retryableStatus = [429, 502, 503, 504].includes(resp.status);
+      if (!retryableStatus || attempt + 1 >= maxAttempts) break;
+      await new Promise((resolve) => window.setTimeout(resolve, 250 * (attempt + 1)));
+    }
     const clientMs = Math.round((performance.now() - t0) * 10) / 10;
 
     const writeLsn = resp.headers.get('x-write-lsn');
@@ -264,6 +287,14 @@ class DistributedApiClient {
     return data.products;
   }
 
+  async getStorefrontNews(): Promise<StorefrontNewsItem[]> {
+    const { data } = await this.request<{ stories: StorefrontNewsItem[] }>(
+      'GET',
+      '/api/storefront-news',
+    );
+    return data.stories;
+  }
+
   async getProductReviews(productId: number): Promise<{ count: number; average: number; reviews: ProductReview[] }> {
     const { data } = await this.request<{ count: number; average: number; reviews: ProductReview[] }>(
       'GET',
@@ -286,7 +317,7 @@ class DistributedApiClient {
     return data.tickets;
   }
 
-  async createSupportTicket(payload: { subject: string; message: string; order_number?: string }): Promise<SupportTicket> {
+  async createSupportTicket(payload: { category: SupportCategory; subject: string; message: string; order_number?: string }): Promise<SupportTicket> {
     const { data } = await this.request<{ ticket: SupportTicket }>('POST', '/api/support', { body: payload });
     return data.ticket;
   }
@@ -401,10 +432,40 @@ class DistributedApiClient {
     return data.orders;
   }
 
+  async getDeliveryFeeQuote(
+    wilayaCode: string,
+  ): Promise<{ delivery_fee_cents: number; delivery_fee_note: string }> {
+    const query = new URLSearchParams({ wilaya_code: wilayaCode });
+    const { data } = await this.request<{
+      delivery_fee_cents: number;
+      delivery_fee_note: string;
+    }>('GET', `/api/orders/delivery-fee?${query.toString()}`);
+    return data;
+  }
+
   // --- Admin Operations & Cryptographic Ledger Reconciliation ---
   async getAdminOrders(): Promise<Order[]> {
-    const { data } = await this.request<{ orders: Order[] }>('GET', '/api/admin/orders');
-    return data.orders;
+    const pageSize = 500;
+    const orders: Order[] = [];
+    let cursor: Order | null = null;
+
+    while (true) {
+      const query = new URLSearchParams({ limit: String(pageSize) });
+      if (cursor) {
+        if (!cursor.numeric_id) {
+          throw new Error('The admin order page is missing its cursor ID.');
+        }
+        query.set('before_created_at', cursor.createdAt);
+        query.set('before_id', String(cursor.numeric_id));
+      }
+      const { data } = await this.request<{ orders: Order[] }>(
+        'GET',
+        `/api/admin/orders?${query.toString()}`,
+      );
+      orders.push(...data.orders);
+      if (data.orders.length < pageSize) return orders;
+      cursor = data.orders[data.orders.length - 1];
+    }
   }
 
   async updateAdminOrderStatus(
@@ -428,6 +489,56 @@ class DistributedApiClient {
   async getAdminSupportTickets(): Promise<SupportTicket[]> {
     const { data } = await this.request<{ tickets: SupportTicket[] }>('GET', '/api/admin/support');
     return data.tickets;
+  }
+
+  async getAdminStorefrontNews(): Promise<StorefrontNewsItem[]> {
+    const { data } = await this.request<{ stories: StorefrontNewsItem[] }>(
+      'GET',
+      '/api/admin/news',
+    );
+    return data.stories;
+  }
+
+  async importAdminStorefrontNews(
+    stories: Array<Omit<StorefrontNewsItem, 'id'>>,
+  ): Promise<StorefrontNewsItem[]> {
+    const { data } = await this.request<{ stories: StorefrontNewsItem[] }>(
+      'POST',
+      '/api/admin/news/import-local',
+      { body: { stories } },
+    );
+    return data.stories;
+  }
+
+  async createAdminStorefrontNews(
+    story: Omit<StorefrontNewsItem, 'id'>,
+  ): Promise<StorefrontNewsItem> {
+    const { data } = await this.request<{ story: StorefrontNewsItem }>(
+      'POST',
+      '/api/admin/news',
+      { body: story },
+    );
+    return data.story;
+  }
+
+  async updateAdminStorefrontNews(
+    id: string,
+    story: Omit<StorefrontNewsItem, 'id'>,
+  ): Promise<StorefrontNewsItem> {
+    const { data } = await this.request<{ story: StorefrontNewsItem }>(
+      'PUT',
+      `/api/admin/news/${id}`,
+      { body: story },
+    );
+    return data.story;
+  }
+
+  async deleteAdminStorefrontNews(id: string): Promise<void> {
+    await this.request('DELETE', `/api/admin/news/${id}`);
+  }
+
+  async reorderAdminStorefrontNews(ids: string[]): Promise<void> {
+    await this.request('PUT', '/api/admin/news/order', { body: { ids } });
   }
 
   async updateAdminSupportTicket(id: number, payload: { status: SupportTicket['status']; admin_reply?: string }): Promise<SupportTicket> {

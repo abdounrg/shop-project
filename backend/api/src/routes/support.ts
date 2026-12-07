@@ -3,8 +3,16 @@ import { requireAuth } from '../auth.js';
 import { dbTopology } from '../db.js';
 import { ProblemError } from '../problem.js';
 
+const SUPPORT_CATEGORIES = ['order_delivery', 'product_question', 'payment', 'account_help', 'other'] as const;
+type SupportCategory = (typeof SUPPORT_CATEGORIES)[number];
+
+function isSupportCategory(value: string): value is SupportCategory {
+  return (SUPPORT_CATEGORIES as readonly string[]).includes(value);
+}
+
 interface TicketRow {
   id: string;
+  category: SupportCategory;
   order_number: string | null;
   subject: string;
   message: string;
@@ -19,6 +27,7 @@ function serializeTicket(row: TicketRow) {
   return {
     id,
     ticket_number: `PJ-${String(id).padStart(6, '0')}`,
+    category: row.category,
     order_number: row.order_number ?? undefined,
     subject: row.subject,
     message: row.message,
@@ -39,7 +48,7 @@ supportRouter.get('/', async (req, res, next) => {
       req.header('x-min-lsn'),
       async (client) => {
         const result = await client.query<TicketRow>(
-          `SELECT t.id::text, o.order_number, t.subject, t.message, t.status,
+          `SELECT t.id::text, t.category, o.order_number, t.subject, t.message, t.status,
                   t.admin_reply, t.created_at::text, t.updated_at::text
            FROM support_tickets t
            LEFT JOIN orders o ON o.id = t.order_id
@@ -60,7 +69,11 @@ supportRouter.post('/', async (req, res, next) => {
   try {
     const subject = String(req.body?.subject ?? '').trim();
     const message = String(req.body?.message ?? '').trim();
+    const category = String(req.body?.category ?? '').trim();
     const orderNumber = String(req.body?.order_number ?? '').trim();
+    if (!isSupportCategory(category)) {
+      throw new ProblemError(400, 'urn:shop:invalid-support-category', 'Invalid Support Category', 'Choose a valid support issue type.');
+    }
     if (subject.length < 4 || subject.length > 120 || message.length < 10 || message.length > 3000) {
       throw new ProblemError(400, 'urn:shop:invalid-support-request', 'Invalid Support Request', 'Add a subject (4–120 characters) and a message (10–3000 characters).');
     }
@@ -79,11 +92,11 @@ supportRouter.post('/', async (req, res, next) => {
       }
 
       const inserted = await client.query<TicketRow>(
-        `INSERT INTO support_tickets (user_id, order_id, subject, message)
-         VALUES ($1, $2, $3, $4)
-         RETURNING id::text, NULL::text AS order_number, subject, message, status,
+        `INSERT INTO support_tickets (user_id, order_id, category, subject, message)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id::text, category, NULL::text AS order_number, subject, message, status,
                    admin_reply, created_at::text, updated_at::text`,
-        [Number(req.user!.sub), orderId, subject, message],
+        [Number(req.user!.sub), orderId, category, subject, message],
       );
       const saved = serializeTicket(inserted.rows[0]);
       const linked = orderNumber ? { ...saved, order_number: orderNumber } : saved;

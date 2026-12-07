@@ -68,6 +68,7 @@ systemRouter.get('/api/openapi.json', (_req, res) => {
         get: { summary: 'List authenticated customer confirmed orders with node & WAL provenance' },
         post: { summary: 'Deadlock-free, claim-first, SHA-256 hash-chained order confirmation (requires Idempotency-Key UUID header)' },
       },
+      '/api/orders/delivery-fee': { get: { summary: 'Estimate delivery fee by Algerian wilaya code from Algiers' } },
       '/api/admin/orders': { get: { summary: 'List all confirmed orders across customers' } },
       '/api/admin/customers': { get: { summary: 'Customer directory with order totals' } },
       '/api/admin/products': { post: { summary: 'Create product and seed ledger balance' } },

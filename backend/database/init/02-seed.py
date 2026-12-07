@@ -3,26 +3,20 @@
 02-seed.py — Fast, Idempotent Pluggable Catalogue & Hash-Chained Ledger Seeder
 """
 
-import json
 import os
-import re
 import psycopg2
 
 DB_NAME = os.environ.get("POSTGRES_DB", "shop")
-CATALOG_PATH = os.environ.get("SEED_CATALOG_PATH", "/etc/postgresql/seed_catalog.json")
 APP_DB_USER = os.environ.get("APP_DB_USER", "shop_app")
 APP_DB_PASSWORD = os.environ.get("APP_DB_PASSWORD", "shop_app_secret_2026")
 REPLICATOR_USER = os.environ.get("REPLICATOR_USER", "replicator")
 REPLICATOR_PASSWORD = os.environ.get("REPLICATOR_PASSWORD", "replicator_secret_2026")
-
-
-def slugify(sku: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", sku.lower()).strip("-")
+APP_ENV = os.environ.get("APP_ENV", "development")
 
 
 def main():
-    with open(CATALOG_PATH, "r", encoding="utf-8") as f:
-        catalog = json.load(f)
+    if APP_ENV not in ("development", "production"):
+        raise ValueError("APP_ENV must be either 'development' or 'production'.")
 
     conn = psycopg2.connect(host="/var/run/postgresql", user="postgres", dbname=DB_NAME)
     conn.autocommit = False
@@ -66,26 +60,53 @@ def main():
             )
 
             # 2. Seed Users (compute bcrypt(12) once per unique password for <0.5s boot)
-            users_cfg = catalog["users"]
-            admin_cfg = users_cfg["admin"]
-            cust_cfg = users_cfg["customer"]
-            lt_cfg = users_cfg["load_test_users"]
+            if APP_ENV == "production":
+                admin_email = os.environ.get("SEED_ADMIN_EMAIL", "").strip().lower()
+                admin_password = os.environ.get("SEED_ADMIN_PASSWORD", "")
+                if "@" not in admin_email or len(admin_password) < 12:
+                    raise ValueError(
+                        "Production first-run seeding requires SEED_ADMIN_EMAIL and "
+                        "SEED_ADMIN_PASSWORD (at least 12 characters)."
+                    )
+                admin_name = os.environ.get("SEED_ADMIN_NAME", "Store Administrator")
+                seed_users_cfg = [(admin_email, admin_name, admin_password, "admin")]
+            else:
+                customer_password = "Player123!"
+                seed_users_cfg = [
+                    (
+                        "admin@pixeljinx.com",
+                        "Pixel Jinx Admin",
+                        "JinxAdmin123!",
+                        "admin",
+                    ),
+                    (
+                        "player@pixeljinx.com",
+                        "Pixel Player",
+                        customer_password,
+                        "customer",
+                    ),
+                ]
+                for idx in range(1, 51):
+                    tag = f"{idx:02d}"
+                    email = f"user{tag}@pixeljinx.com"
+                    seed_users_cfg.append(
+                        (email, f"Pixel Member {tag}", customer_password, "customer")
+                    )
 
-            cur.execute("SELECT crypt(%s, gen_salt('bf', 12))", (admin_cfg["password"],))
-            admin_hash = cur.fetchone()[0]
-
-            cur.execute("SELECT crypt(%s, gen_salt('bf', 12))", (cust_cfg["password"],))
-            cust_hash = cur.fetchone()[0]
-
-            seed_users = [
-                ("admin", admin_cfg["email"].lower(), admin_cfg["name"], admin_hash, "admin"),
-                ("player", cust_cfg["email"].lower(), cust_cfg["name"], cust_hash, "customer"),
-            ]
-            for idx in range(1, int(lt_cfg["count"]) + 1):
-                tag = f"{idx:02d}"
-                uname = f"user{tag}"
-                email = (lt_cfg["email_pattern"] % tag).lower()
-                seed_users.append((uname, email, f"Pixel Member {tag}", cust_hash, "customer"))
+            seed_users = []
+            password_hashes = {}
+            for email, display_name, password, role in seed_users_cfg:
+                if password not in password_hashes:
+                    cur.execute("SELECT crypt(%s, gen_salt('bf', 12))", (password,))
+                    password_hashes[password] = cur.fetchone()[0]
+                username = (
+                    "admin"
+                    if role == "admin"
+                    else email.split("@", 1)[0].split("+", 1)[0]
+                )
+                seed_users.append(
+                    (username, email, display_name, password_hashes[password], role)
+                )
 
             for uname, email, dname, phash, role in seed_users:
                 cur.execute(
@@ -96,56 +117,6 @@ def main():
                     """,
                     (uname, email, dname, phash, role),
                 )
-
-            # 3. Seed Products + Cryptographic Genesis Ledger Movements
-            for item in catalog["products"]:
-                sku = item["sku"].strip().upper()
-                slug = slugify(sku)
-                stock = int(item["stock"])
-                cur.execute("SELECT id FROM products WHERE sku = %s", (sku,))
-                if cur.fetchone():
-                    continue
-
-                cur.execute(
-                    """
-                    INSERT INTO products (
-                        sku, slug, name, description, category, platform,
-                        price_cents, previous_price_cents, stock, rating,
-                        tag, icon, theme, image_url, source_url, featured_rank
-                    ) VALUES (
-                        %s, %s, %s, %s, %s, %s,
-                        %s, %s, %s, %s,
-                        %s, %s, %s, %s, %s, %s
-                    )
-                    RETURNING id
-                    """,
-                    (
-                        sku,
-                        slug,
-                        item["name"],
-                        item.get("description", ""),
-                        item["category"],
-                        item.get("platform"),
-                        int(item["price_cents"]),
-                        int(item["previous_price_cents"])
-                        if item.get("previous_price_cents") is not None
-                        else None,
-                        stock,
-                        float(item.get("rating", 4.8)),
-                        item.get("tag", "NEW"),
-                        item.get("icon", "✦"),
-                        item.get("theme", "violet"),
-                        item.get("image_url"),
-                        item.get("source_url"),
-                        int(item.get("featured_rank", 100)),
-                    ),
-                )
-                product_id = cur.fetchone()[0]
-                if stock > 0:
-                    cur.execute(
-                        "SELECT record_stock_movement(%s, %s, %s, 'seed', NULL)",
-                        (product_id, stock, stock),
-                    )
 
             # Pre-create physical replication slot for pg-2 initial basebackup
             cur.execute(
@@ -158,7 +129,10 @@ def main():
             )
 
         conn.commit()
-        print("[02-seed] Seeded roles, 52 users, products, hash-chained ledger, and pg2_slot.", flush=True)
+        print(
+            f"[02-seed] Seeded roles, {len(seed_users)} users, and pg2_slot.",
+            flush=True,
+        )
     except Exception:
         conn.rollback()
         raise

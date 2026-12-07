@@ -14,6 +14,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  assertDestructiveTestAllowed,
   BASE_URL,
   docker,
   ensureEvidenceDir,
@@ -186,10 +187,11 @@ export async function runT4(
 if (isDirectRun(import.meta.url)) {
   if (process.argv.includes('--help') || process.argv.includes('-h')) {
     console.log(
-      'Usage: node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/t4_invariants_and_durability.ts',
+      'Usage: set SHOP_ALLOW_DESTRUCTIVE_TESTS=1, then run node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/t4_invariants_and_durability.ts --confirm-destructive',
     );
     process.exit(0);
   }
+  assertDestructiveTestAllowed();
   runT4().catch((e: unknown) => {
     console.error(e);
     process.exit(1);

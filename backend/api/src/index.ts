@@ -15,6 +15,7 @@ import { cartRouter } from './routes/cart.js';
 import { ordersRouter } from './routes/orders.js';
 import { adminRouter } from './routes/admin.js';
 import { systemRouter } from './routes/system.js';
+import { storefrontNewsRouter } from './routes/storefront-news.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -55,6 +56,7 @@ app.use((req, res, next) => {
 app.use('/', systemRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/products', catalogRouter);
+app.use('/api/storefront-news', storefrontNewsRouter);
 app.use('/api/reviews', reviewsRouter);
 app.use('/api/support', supportRouter);
 app.use('/api/cart', cartRouter);

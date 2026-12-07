@@ -19,8 +19,7 @@ export type AdminSection =
   | 'inventory'
   | 'customers'
   | 'support'
-  | 'reports'
-  | 'settings';
+  | 'reports';
 
 export interface Product {
   id: number;
@@ -64,9 +63,28 @@ export interface ProductReview {
   verified_purchase: boolean;
 }
 
+export interface StorefrontNewsItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  image: string;
+  productId?: number;
+}
+
+export type SupportCategory = 'order_delivery' | 'product_question' | 'payment' | 'account_help' | 'other';
+
+export const SUPPORT_CATEGORY_LABELS: Record<SupportCategory, string> = {
+  order_delivery: 'Order or delivery',
+  product_question: 'Product question',
+  payment: 'Payment',
+  account_help: 'Account help',
+  other: 'Other',
+};
+
 export interface SupportTicket {
   id: number;
   ticket_number: string;
+  category: SupportCategory;
   order_number?: string;
   subject: string;
   message: string;
@@ -133,7 +151,7 @@ export interface FulfillmentDetails {
   address: string;
   shipping_method: 'home_delivery' | 'desk_delivery';
   payment_method: 'cash_on_delivery';
-  delivery_fee_cents: number;
+  delivery_fee_cents: number | null;
   delivery_fee_note: string;
 }
 

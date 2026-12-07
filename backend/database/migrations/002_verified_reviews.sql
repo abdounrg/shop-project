@@ -1,5 +1,5 @@
--- Verified customer reviews. A review is only published while its owner has a
--- delivered, non-refunded order containing the product.
+-- Verified customer reviews. A review is only published while its owner has
+-- an admin-confirmed, non-cancelled order containing the product.
 BEGIN;
 
 CREATE TABLE IF NOT EXISTS product_reviews (
@@ -15,5 +15,8 @@ CREATE TABLE IF NOT EXISTS product_reviews (
 
 CREATE INDEX IF NOT EXISTS idx_product_reviews_product_created
     ON product_reviews (product_id, created_at DESC);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON product_reviews TO shop_app;
+GRANT USAGE, SELECT ON SEQUENCE product_reviews_id_seq TO shop_app;
 
 COMMIT;

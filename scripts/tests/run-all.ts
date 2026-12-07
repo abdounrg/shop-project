@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  assertDestructiveTestAllowed,
   ensureEvidenceDir,
   type TestScenarioResult,
 } from './lib/probe.ts';
@@ -22,9 +23,16 @@ type ScenarioRunner = (evidenceDir: string) => Promise<TestScenarioResult>;
 async function main(): Promise<void> {
   if (process.argv.includes('--help') || process.argv.includes('-h')) {
     console.log(
-      'Usage: node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/run-all.ts',
+      'Usage: set SHOP_ALLOW_DESTRUCTIVE_TESTS=1 and LOAD_TEST_BYPASS_TOKEN, then run node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/run-all.ts --confirm-destructive',
     );
     return;
+  }
+
+  assertDestructiveTestAllowed();
+  if (!process.env.LOAD_TEST_BYPASS_TOKEN) {
+    throw new Error(
+      'The full suite needs LOAD_TEST_BYPASS_TOKEN to authenticate its 50 test buyers. Configure the same token in the development stack and test process.',
+    );
   }
 
   const dir = ensureEvidenceDir();

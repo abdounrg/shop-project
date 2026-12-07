@@ -148,11 +148,11 @@ export function CartPage() {
               <span>{cents(cart.total_cents)}</span>
             </div>
             <div className="summary-line">
-              <span>{t('Delivery')}</span>
-              <span className="free-label">{t('Calculated at checkout')}</span>
+              <span>{t('Delivery fee')}</span>
+              <span className="free-label">{t('Calculated after selecting wilaya')}</span>
             </div>
             <div className="summary-line summary-total">
-              <span>{t('Total')}</span>
+              <span>{t('Items subtotal')}</span>
               <strong>{cents(cart.total_cents)}</strong>
             </div>
 

@@ -37,9 +37,14 @@ const BASE_URL = (process.env.SHOP_URL ?? 'http://localhost:8080').replace(
   /\/$/,
   '',
 );
-const ADMIN_EMAIL = process.env.SHOP_ADMIN_EMAIL ?? 'admin@pixeljinx.com';
-const ADMIN_PASS = process.env.SHOP_ADMIN_PASS ?? 'JinxAdmin123!';
-const DEFAULT_USER_PASS = process.env.SHOP_USER_PASS ?? 'Player123!';
+const productionMode = process.env.APP_ENV === 'production';
+const ADMIN_EMAIL =
+  process.env.SHOP_ADMIN_EMAIL ??
+  (productionMode ? '' : 'admin@pixeljinx.com');
+const ADMIN_PASS =
+  process.env.SHOP_ADMIN_PASS ?? (productionMode ? '' : 'JinxAdmin123!');
+const DEFAULT_USER_PASS =
+  process.env.SHOP_USER_PASS ?? (productionMode ? '' : 'Player123!');
 
 function parseArgs(argv: readonly string[]): ParsedCliArgs {
   const [cmd = 'status', ...rest] = argv;
@@ -142,7 +147,6 @@ async function login(userOrEmail: string, password: string): Promise<LoginSessio
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'X-Load-Test-Bypass': 'pixel-jinx-bench',
     },
     body: JSON.stringify({ email: userOrEmail, password }),
   });
@@ -155,6 +159,11 @@ async function login(userOrEmail: string, password: string): Promise<LoginSessio
 }
 
 async function cmdAudit(flags: CliFlags): Promise<void> {
+  if (!ADMIN_EMAIL || !ADMIN_PASS) {
+    throw new Error(
+      'Production CLI use requires SHOP_ADMIN_EMAIL and SHOP_ADMIN_PASS.',
+    );
+  }
   const { token } = await login(ADMIN_EMAIL, ADMIN_PASS);
   const exportFmt = (flags.export ?? '').toLowerCase();
 

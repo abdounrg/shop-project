@@ -8,6 +8,19 @@ export REPLICATOR_USER="${REPLICATOR_USER:-replicator}"
 export REPLICATOR_PASSWORD="${REPLICATOR_PASSWORD:-replicator_secret_2026}"
 export REPLICATION_SLOT="${REPLICATION_SLOT:-pg2_slot}"
 
+if [[ "${APP_ENV:-development}" == "production" ]]; then
+    for secret_name in POSTGRES_PASSWORD APP_DB_PASSWORD REPLICATOR_PASSWORD; do
+        secret_value="${!secret_name:-}"
+        if [[ ${#secret_value} -lt 24 ||
+              "$secret_value" == "postgres_super_2026" ||
+              "$secret_value" == "shop_app_secret_2026" ||
+              "$secret_value" == "replicator_secret_2026" ]]; then
+            echo "[entrypoint-standby] Production requires unique database secrets of at least 24 characters ($secret_name)." >&2
+            exit 1
+        fi
+    done
+fi
+
 mkdir -p "$PGDATA" /var/run/postgresql
 chown -R postgres:postgres "$PGDATA" /var/run/postgresql
 chmod 0700 "$PGDATA"

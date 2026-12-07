@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Headset, MessageCircle, Send } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { api, ApiProblemError } from '../services/api-client';
-import type { SupportTicket } from '../types';
+import { SUPPORT_CATEGORY_LABELS, type SupportCategory, type SupportTicket } from '../types';
 
 export function SupportPage() {
   const { user, orders, refreshOrders, navigate, date, pushToast, t } = useStore();
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
+  const [category, setCategory] = useState<SupportCategory | ''>('');
   const [orderNumber, setOrderNumber] = useState(() => sessionStorage.getItem('pixel-jinx:support-order') ?? '');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
@@ -33,9 +34,14 @@ export function SupportPage() {
       navigate('account');
       return;
     }
+    if (!category) {
+      pushToast(t('Choose an issue type'), 'error');
+      return;
+    }
     setSending(true);
     try {
       const ticket = await api.createSupportTicket({
+        category,
         subject: subject.trim(),
         message: message.trim(),
         ...(orderNumber ? { order_number: orderNumber } : {}),
@@ -43,6 +49,7 @@ export function SupportPage() {
       setTickets((current) => [ticket, ...current]);
       setSubject('');
       setMessage('');
+      setCategory('');
       setOrderNumber('');
       sessionStorage.removeItem('pixel-jinx:support-order');
       pushToast(t('Your support request has been sent.'), 'success');
@@ -68,9 +75,26 @@ export function SupportPage() {
           <form className="support-form" onSubmit={submit}>
             <h2>{t('Contact support')}</h2>
             <label>{t('Subject')}<input value={subject} onChange={(event) => setSubject(event.target.value)} minLength={4} maxLength={120} required placeholder={t('What do you need help with?')} /></label>
+            <label>{t('Issue type')}
+              <select value={category} onChange={(event) => {
+                const value = event.target.value;
+                if (value === 'order_delivery' || value === 'product_question' || value === 'payment' || value === 'account_help' || value === 'other') {
+                  setCategory(value);
+                } else {
+                  setCategory('');
+                }
+              }} required>
+                <option value="">{t('Choose an issue type')}</option>
+                <option value="order_delivery">{t(SUPPORT_CATEGORY_LABELS.order_delivery)}</option>
+                <option value="product_question">{t(SUPPORT_CATEGORY_LABELS.product_question)}</option>
+                <option value="payment">{t(SUPPORT_CATEGORY_LABELS.payment)}</option>
+                <option value="account_help">{t(SUPPORT_CATEGORY_LABELS.account_help)}</option>
+                <option value="other">{t(SUPPORT_CATEGORY_LABELS.other)}</option>
+              </select>
+            </label>
             <label>{t('Related order (optional)')}
               <select value={orderNumber} onChange={(event) => setOrderNumber(event.target.value)}>
-                <option value="">{t('Choose an order')}</option>
+                <option value="">{t('No related order')}</option>
                 {orders.map((order) => <option key={order.id} value={order.order_number}>{order.order_number} · {date(order.createdAt)}</option>)}
               </select>
             </label>
@@ -83,7 +107,7 @@ export function SupportPage() {
             <div className="support-ticket-heading"><div><span className="eyebrow">{t('YOUR MESSAGES')}</span><h2>{t('Support requests')}</h2></div><MessageCircle /></div>
             {loading ? <p className="support-empty">{t('Loading your requests...')}</p> : tickets.length ? tickets.map((ticket) => (
               <article className="support-ticket" key={ticket.id}>
-                <div className="support-ticket-meta"><strong>{ticket.ticket_number}</strong><span className={`support-status ${ticket.status}`}>{t(ticket.status)}</span><time>{date(ticket.created_at)}</time></div>
+                <div className="support-ticket-meta"><strong>{ticket.ticket_number}</strong><span className="support-category-badge">{t(SUPPORT_CATEGORY_LABELS[ticket.category])}</span><span className={`support-status ${ticket.status}`}>{t(ticket.status)}</span><time>{date(ticket.created_at)}</time></div>
                 <h3>{ticket.subject}</h3>
                 {ticket.order_number && <small>{t('Order')}: {ticket.order_number}</small>}
                 <p>{ticket.message}</p>

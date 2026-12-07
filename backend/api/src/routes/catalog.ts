@@ -106,7 +106,7 @@ catalogRouter.get('/', async (req, res, next) => {
                  JOIN order_items oi ON oi.order_id = o.id
                  WHERE o.user_id = r.user_id
                    AND oi.product_id = r.product_id
-                   AND o.status = 'delivered'
+                   AND o.status IN ('confirmed', 'preparing', 'shipped', 'delivered')
                )
            ) review_summary ON TRUE
            WHERE p.is_archived = FALSE
@@ -149,7 +149,7 @@ catalogRouter.get('/:idOrSku', async (req, res, next) => {
                  JOIN order_items oi ON oi.order_id = o.id
                  WHERE o.user_id = r.user_id
                    AND oi.product_id = r.product_id
-                   AND o.status = 'delivered'
+                   AND o.status IN ('confirmed', 'preparing', 'shipped', 'delivered')
                )
            ) review_summary ON TRUE
            WHERE p.id = $1`,

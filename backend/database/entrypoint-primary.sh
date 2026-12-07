@@ -5,6 +5,19 @@ export PGDATA="${PGDATA:-/var/lib/postgresql/data}"
 export POSTGRES_DB="${POSTGRES_DB:-shop}"
 export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-postgres_super_2026}"
 
+if [[ "${APP_ENV:-development}" == "production" ]]; then
+    for secret_name in POSTGRES_PASSWORD APP_DB_PASSWORD REPLICATOR_PASSWORD; do
+        secret_value="${!secret_name:-}"
+        if [[ ${#secret_value} -lt 24 ||
+              "$secret_value" == "postgres_super_2026" ||
+              "$secret_value" == "shop_app_secret_2026" ||
+              "$secret_value" == "replicator_secret_2026" ]]; then
+            echo "[entrypoint-primary] Production requires unique database secrets of at least 24 characters ($secret_name)." >&2
+            exit 1
+        fi
+    done
+fi
+
 mkdir -p "$PGDATA" /var/run/postgresql
 chown -R postgres:postgres "$PGDATA" /var/run/postgresql
 chmod 0700 "$PGDATA"
@@ -52,6 +65,8 @@ if [ ! -s "$PGDATA/PG_VERSION" ]; then
         -f /docker-entrypoint-initdb.d/01-schema.sql
 
     su-exec postgres python3 /docker-entrypoint-initdb.d/02-seed.py
+    su-exec postgres psql -v ON_ERROR_STOP=1 --username postgres --dbname "$POSTGRES_DB" \
+        -f /docker-entrypoint-initdb.d/03-seed-products.sql
 
     su-exec postgres pg_ctl -D "$PGDATA" -m fast -w stop
     echo "[entrypoint-primary] Bootstrap complete."

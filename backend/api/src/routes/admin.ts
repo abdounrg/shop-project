@@ -13,6 +13,10 @@ import {
   type DbOrderHeaderRow,
   type DbOrderItemRow,
 } from './orders.js';
+import {
+  serializeStory,
+  type StorefrontNewsRow,
+} from './storefront-news.js';
 
 const CATEGORY_THEMES: Record<string, string> = {
   Games: 'game-elden',
@@ -68,6 +72,232 @@ export const adminRouter = Router();
 
 adminRouter.use(requireAdmin);
 
+function normalizeStorefrontStory(value: unknown) {
+  const body = value && typeof value === 'object'
+    ? value as Record<string, unknown>
+    : {};
+  const title = String(body.title ?? '').trim();
+  const subtitle = String(body.subtitle ?? '').trim();
+  const image = String(body.image ?? '').trim();
+  const productId = body.productId === undefined || body.productId === null || body.productId === ''
+    ? null
+    : Number(body.productId);
+  if (
+    !title ||
+    title.length > 100 ||
+    subtitle.length > 160 ||
+    image.length > 900_000 ||
+    !/^(https?:\/\/|\/|data:image\/)/i.test(image) ||
+    (productId !== null && (!Number.isSafeInteger(productId) || productId <= 0))
+  ) {
+    throw new ProblemError(
+      400,
+      'urn:shop:invalid-storefront-story',
+      'Invalid Storefront Story',
+      'Provide a headline, a valid image, and a valid optional product link.',
+    );
+  }
+  return { title, subtitle, image, productId };
+}
+
+adminRouter.get('/news', async (req, res, next) => {
+  try {
+    const stories = await dbTopology.withReadClient(
+      res,
+      req.header('x-min-lsn'),
+      async (client) => {
+        const result = await client.query<StorefrontNewsRow>(
+          `SELECT id::text, title, subtitle, image_url, product_id::text
+           FROM storefront_news
+           ORDER BY sort_order ASC, id ASC`,
+        );
+        return result.rows.map(serializeStory);
+      },
+    );
+    res.json({ stories, count: stories.length });
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.post('/news/import-local', async (req, res, next) => {
+  try {
+    const rawStories: unknown = req.body?.stories;
+    if (!Array.isArray(rawStories)) {
+      throw new ProblemError(400, 'urn:shop:invalid-storefront-stories', 'Invalid Stories', 'Provide the saved storefront stories to import.');
+    }
+    const stories = rawStories.map(normalizeStorefrontStory);
+    const imported = await dbTopology.withWriteClient(res, async (client) => {
+      await client.query('BEGIN');
+      try {
+        await client.query('LOCK TABLE storefront_news IN EXCLUSIVE MODE');
+        const existing = await client.query<StorefrontNewsRow>(
+          `SELECT id::text, title, subtitle, image_url, product_id::text
+           FROM storefront_news
+           ORDER BY sort_order ASC, id ASC`,
+        );
+        if (existing.rows.length > 0 || stories.length === 0) {
+          const lsn = await client.query<{ lsn: string }>(
+            'SELECT pg_current_wal_lsn()::text AS lsn',
+          );
+          await client.query('COMMIT');
+          return {
+            result: existing.rows.map(serializeStory),
+            writeLsn: lsn.rows[0]?.lsn,
+          };
+        }
+
+        const inserted: ReturnType<typeof serializeStory>[] = [];
+        for (const [index, story] of stories.entries()) {
+          const result = await client.query<StorefrontNewsRow>(
+            `INSERT INTO storefront_news (title, subtitle, image_url, product_id, sort_order)
+             VALUES ($1, $2, $3, $4, $5)
+             RETURNING id::text, title, subtitle, image_url, product_id::text`,
+            [story.title, story.subtitle, story.image, story.productId, index],
+          );
+          inserted.push(serializeStory(result.rows[0]));
+        }
+        const lsn = await client.query<{ lsn: string }>(
+          'SELECT pg_current_wal_lsn()::text AS lsn',
+        );
+        await client.query('COMMIT');
+        return { result: inserted, writeLsn: lsn.rows[0]?.lsn };
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      }
+    });
+    res.json({ stories: imported });
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.post('/news', async (req, res, next) => {
+  try {
+    const story = normalizeStorefrontStory(req.body);
+    const created = await dbTopology.withWriteClient(res, async (client) => {
+      await client.query('BEGIN');
+      try {
+        await client.query(
+          'UPDATE storefront_news SET sort_order = sort_order + 1, updated_at = now()',
+        );
+        const result = await client.query<StorefrontNewsRow>(
+          `INSERT INTO storefront_news (title, subtitle, image_url, product_id, sort_order)
+           VALUES ($1, $2, $3, $4, 0)
+           RETURNING id::text, title, subtitle, image_url, product_id::text`,
+          [story.title, story.subtitle, story.image, story.productId],
+        );
+        const lsn = await client.query<{ lsn: string }>(
+          'SELECT pg_current_wal_lsn()::text AS lsn',
+        );
+        await client.query('COMMIT');
+        return { result: serializeStory(result.rows[0]), writeLsn: lsn.rows[0]?.lsn };
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      }
+    });
+    res.status(201).json({ story: created });
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.put('/news/order', async (req, res, next) => {
+  try {
+    const rawIds: unknown = req.body?.ids;
+    if (!Array.isArray(rawIds)) {
+      throw new ProblemError(400, 'urn:shop:invalid-news-order', 'Invalid Story Order', 'Provide the ordered list of story IDs.');
+    }
+    const ids = rawIds.map(Number);
+    if (ids.some((id) => !Number.isSafeInteger(id) || id <= 0) || new Set(ids).size !== ids.length) {
+      throw new ProblemError(400, 'urn:shop:invalid-news-order', 'Invalid Story Order', 'Story IDs must be unique positive integers.');
+    }
+
+    const reordered = await dbTopology.withWriteClient(res, async (client) => {
+      const current = await client.query<{ count: string }>(
+        'SELECT count(*)::text AS count FROM storefront_news',
+      );
+      if (Number(current.rows[0]?.count) !== ids.length) {
+        throw new ProblemError(409, 'urn:shop:news-changed', 'Stories Changed', 'Refresh the story list before changing its order.');
+      }
+      await client.query(
+        `WITH requested_order AS (
+           SELECT id, ordinality - 1 AS position
+           FROM unnest($1::bigint[]) WITH ORDINALITY AS requested(id, ordinality)
+         )
+         UPDATE storefront_news AS story
+         SET sort_order = requested_order.position, updated_at = now()
+         FROM requested_order
+         WHERE story.id = requested_order.id`,
+        [ids],
+      );
+      const lsn = await client.query<{ lsn: string }>(
+         'SELECT pg_current_wal_lsn()::text AS lsn',
+      );
+      return { result: true, writeLsn: lsn.rows[0]?.lsn };
+    });
+    res.json({ success: reordered });
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.put('/news/:id', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      throw new ProblemError(400, 'urn:shop:invalid-storefront-story', 'Invalid Story ID', 'Provide a valid story ID.');
+    }
+    const story = normalizeStorefrontStory(req.body);
+    const updated = await dbTopology.withWriteClient(res, async (client) => {
+      const result = await client.query<StorefrontNewsRow>(
+        `UPDATE storefront_news
+         SET title = $1, subtitle = $2, image_url = $3, product_id = $4, updated_at = now()
+         WHERE id = $5
+         RETURNING id::text, title, subtitle, image_url, product_id::text`,
+        [story.title, story.subtitle, story.image, story.productId, id],
+      );
+      if (!result.rows[0]) {
+        throw new ProblemError(404, 'urn:shop:story-not-found', 'Story Not Found', 'No storefront story matches this ID.');
+      }
+      const lsn = await client.query<{ lsn: string }>(
+        'SELECT pg_current_wal_lsn()::text AS lsn',
+      );
+      return { result: serializeStory(result.rows[0]), writeLsn: lsn.rows[0]?.lsn };
+    });
+    res.json({ story: updated });
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.delete('/news/:id', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      throw new ProblemError(400, 'urn:shop:invalid-storefront-story', 'Invalid Story ID', 'Provide a valid story ID.');
+    }
+    const deleted = await dbTopology.withWriteClient(res, async (client) => {
+      const result = await client.query(
+        'DELETE FROM storefront_news WHERE id = $1',
+        [id],
+      );
+      if (result.rowCount === 0) {
+        throw new ProblemError(404, 'urn:shop:story-not-found', 'Story Not Found', 'No storefront story matches this ID.');
+      }
+      const lsn = await client.query<{ lsn: string }>(
+        'SELECT pg_current_wal_lsn()::text AS lsn',
+      );
+      return { result: true, writeLsn: lsn.rows[0]?.lsn };
+    });
+    res.json({ success: deleted });
+  } catch (error) {
+    next(error);
+  }
+});
+
 const ORDER_STATUS_TRANSITIONS: Record<string, string[]> = {
   pending: ['confirmed', 'cancelled'],
   confirmed: ['preparing', 'cancelled'],
@@ -81,6 +311,30 @@ const ORDER_STATUS_TRANSITIONS: Record<string, string[]> = {
 // 1. All placed orders across all customers (with node & WAL provenance)
 adminRouter.get('/orders', async (req, res, next) => {
   try {
+    const requestedLimit = Number(req.query.limit ?? 500);
+    const beforeCreatedAt =
+      typeof req.query.before_created_at === 'string'
+        ? req.query.before_created_at
+        : null;
+    const beforeId =
+      typeof req.query.before_id === 'string'
+        ? Number(req.query.before_id)
+        : null;
+    if (
+      !Number.isSafeInteger(requestedLimit) ||
+      requestedLimit < 1 ||
+      (beforeCreatedAt === null) !== (beforeId === null) ||
+      (beforeCreatedAt !== null && !Number.isFinite(Date.parse(beforeCreatedAt))) ||
+      (beforeId !== null && (!Number.isSafeInteger(beforeId) || beforeId < 1))
+    ) {
+      throw new ProblemError(
+        400,
+        'urn:shop:invalid-pagination',
+        'Invalid Order Pagination',
+        'limit must be a positive integer; the optional order cursor must contain a valid timestamp and positive ID.',
+      );
+    }
+    const limit = Math.min(requestedLimit, 500);
     const orders = await dbTopology.withReadClient(
       res,
       req.header('x-min-lsn'),
@@ -96,8 +350,10 @@ adminRouter.get('/orders', async (req, res, next) => {
            FROM orders o
            JOIN users u ON u.id = o.user_id
            WHERE o.status <> 'processing'
+             AND ($1::timestamptz IS NULL OR (o.created_at, o.id) < ($1::timestamptz, $2::bigint))
            ORDER BY o.created_at DESC, o.id DESC
-           LIMIT 500`,
+           LIMIT $3`,
+          [beforeCreatedAt, beforeId, limit],
         );
         if (!heads.rows.length) return [];
         const ids = heads.rows.map((h) => Number(h.id));
@@ -175,7 +431,7 @@ adminRouter.patch('/orders/:id/status', async (req, res, next) => {
 
         const message = String(req.body?.message ?? '').trim().slice(0, 200) || 'Order updated to ' + nextStatus;
         await client.query(
-          "UPDATE orders SET status = $1, updated_at = now(), status_history_json = status_history_json || jsonb_build_array(jsonb_build_object('status', $1, 'message', $2, 'created_at', now(), 'changed_by', $3)) WHERE id = $4",
+          "UPDATE orders SET status = $1::text, updated_at = now(), status_history_json = status_history_json || jsonb_build_array(jsonb_build_object('status', $1::text, 'message', $2::text, 'created_at', now(), 'changed_by', $3::bigint)) WHERE id = $4::bigint",
           [nextStatus, message, Number(req.user!.sub), orderId],
         );
         await client.query('COMMIT');
@@ -213,14 +469,14 @@ adminRouter.get('/customers', async (req, res, next) => {
           `SELECT
              u.id, u.username, u.email, u.display_name, u.created_at::text,
              (COUNT(o.id) FILTER (WHERE o.status <> 'processing'))::text AS order_count,
-             (COALESCE(SUM(o.total_cents) FILTER (WHERE o.status = 'delivered'), 0))::text AS total_spent_cents,
+             (COALESCE(SUM(o.total_cents) FILTER (WHERE o.status NOT IN ('cancelled', 'refunded')), 0))::text AS total_spent_cents,
              (MAX(o.created_at) FILTER (WHERE o.status <> 'processing'))::text AS latest_order_at
            FROM users u
            LEFT JOIN orders o ON o.user_id = u.id
            WHERE u.role = 'customer'
            GROUP BY u.id
            HAVING (COUNT(o.id) FILTER (WHERE o.status <> 'processing')) > 0 OR u.username = 'player'
-           ORDER BY COALESCE(SUM(o.total_cents) FILTER (WHERE o.status = 'delivered'), 0) DESC, u.id ASC`,
+           ORDER BY COALESCE(SUM(o.total_cents) FILTER (WHERE o.status NOT IN ('cancelled', 'refunded')), 0) DESC, u.id ASC`,
         );
         return q.rows.map((r) => ({
           id: Number(r.id),
@@ -252,7 +508,7 @@ adminRouter.get('/support', async (req, res, next) => {
       async (client) => {
         const result = await client.query(
           `SELECT t.id::text, t.user_id::text, u.display_name AS customer_name,
-                  u.email, o.order_number, t.subject, t.message, t.status,
+                  u.email, o.order_number, t.category, t.subject, t.message, t.status,
                   t.admin_reply, t.created_at::text, t.updated_at::text
            FROM support_tickets t
            JOIN users u ON u.id = t.user_id
@@ -303,7 +559,7 @@ adminRouter.patch('/support/:id', async (req, res, next) => {
         }
         const row = await client.query(
           `SELECT t.id::text, t.user_id::text, u.display_name AS customer_name,
-                  u.email, o.order_number, t.subject, t.message, t.status,
+                  u.email, o.order_number, t.category, t.subject, t.message, t.status,
                   t.admin_reply, t.created_at::text, t.updated_at::text
            FROM support_tickets t
            JOIN users u ON u.id = t.user_id

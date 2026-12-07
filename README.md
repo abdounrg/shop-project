@@ -91,11 +91,13 @@ project tp012/
 
 ---
 
-## 3. Quick Start (One Command)
+## 3. Local Development Quick Start
 
 ```bash
 docker compose up -d --build
 ```
+
+The default Compose bindings are restricted to `127.0.0.1`. The bundled accounts and fallback secrets are for local development only.
 
 - **Storefront + Built-in Live Architecture X-Ray & NOC Drawer:** `http://localhost:8080`
 - **HAProxy Live Stats (`lb-1` MASTER):** `http://localhost:8404`
@@ -103,12 +105,22 @@ docker compose up -d --build
 - **OpenAPI 3.1 Specification:** `http://localhost:8080/api/openapi.json`
 - **OpenMetrics / Prometheus Telemetry:** `http://localhost:8080/metrics`
 
-### Default Accounts
+### Local Development Demo Accounts
 
 | Role | Email / Username | Password |
 |---|---|---|
 | **Customer** | `player@pixeljinx.com` (or `player`, `user01`..`user50`) | `Player123!` |
 | **Administrator** | `admin@pixeljinx.com` (or `admin`) | `JinxAdmin123!` |
+
+Do not expose a development stack or reuse these accounts on a public deployment.
+
+### Production Deployment
+
+Copy [.env.example](./.env.example) to `.env` (ignored by Git), then set unique values for `POSTGRES_PASSWORD`, `APP_DB_PASSWORD`, and `REPLICATOR_PASSWORD` (at least 24 characters each), `JWT_SECRET` (at least 32 characters), and `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` (at least 12 characters). The API and database containers refuse production startup with known fallback secrets. `APP_ENV=production` also prevents demo accounts from being seeded on a new database and disables the load-test login bypass. Keep the bypass token empty in production.
+
+Set `HOST_BIND_ADDRESS=0.0.0.0` only when intentionally exposing the storefront; the HAProxy stats ports remain bound to localhost. A database volume previously initialized in development still contains its development accounts: rotate or disable those accounts before exposing that existing volume.
+
+Checkout reads provisional distance-based delivery estimates from the PostgreSQL `delivery_rates` table. The starting values in migration 006 are estimates, not carrier tariffs; update the database table with your courier's actual rates before relying on them for sales.
 
 ---
 
@@ -138,12 +150,22 @@ node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/ops/re
 node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/ops/set-sync-mode.ts sync
 node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/ops/set-sync-mode.ts async
 
-# 7. Run the complete 6-scenario automated chaos, race & evidence suite
-node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/run-all.ts
+# 7. Run safe unit checks (no live services or data are modified)
+npm --prefix scripts run test:unit
 
-# 8. Interactive narrated defense-day walkthrough
+# 8. Run the complete 6-scenario automated chaos, race & evidence suite.
+#    This can kill/pause containers, promote databases, and create test orders.
+#    Use only against an isolated local development stack.
+#    These assignments are for PowerShell; use `export NAME=value` in bash/zsh.
+$env:SHOP_ALLOW_DESTRUCTIVE_TESTS = "1"
+$env:LOAD_TEST_BYPASS_TOKEN = "<same random token configured for the local Compose stack>"
+node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/run-all.ts --confirm-destructive
+
+# 9. Interactive narrated defense-day walkthrough
 node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/demo.ts
 ```
+
+The destructive-test opt-in and `--confirm-destructive` flag are required for the full suite and each individual chaos scenario. The suite also rejects non-local targets unless `SHOP_ALLOW_REMOTE_TEST_TARGET=1` is explicitly set. The `test:unit` command is safe to run routinely.
 
 ---
 
@@ -157,11 +179,12 @@ node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/demo.t
 
 ---
 
-## 6. Swapping Store Catalogue Theme (`backend/database/seed_catalog.json`)
+## 6. Product Catalog Storage
 
-All infrastructure, replication, LSN routing, and ledger mathematics are 100% domain-neutral. To re-theme the catalogue (e.g., Technical Network Supply, Books, Medical Equipment), edit `backend/database/seed_catalog.json` (prices in integer centimes `price_cents`) and run:
-
-```bash
-docker compose down -v
-docker compose up -d --build
-```
+The live product catalog is stored in PostgreSQL. Creating or editing products
+through the admin dashboard changes the database; there is no separate JSON
+catalog file. On a first-time database setup, the starter catalog is inserted
+into PostgreSQL from `backend/database/init/03-seed-products.sql`; normal
+product changes continue to be saved only in the database. Existing database
+volumes keep their current products unchanged. Do not remove database volumes
+to update catalog content.

@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, MapPin, ShieldCheck, Truck } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { communesByWilaya, wilayas } from '../data/locations';
+import { api, ApiProblemError } from '../services/api-client';
 import type { FulfillmentDetails } from '../types';
 
 export function CheckoutPage() {
@@ -23,6 +24,48 @@ export function CheckoutPage() {
   const [address, setAddress] = useState('');
   const [deliveryMethod, setDeliveryMethod] =
     useState<FulfillmentDetails['shipping_method']>('home_delivery');
+  const [deliveryFeeQuote, setDeliveryFeeQuote] = useState<{
+    wilayaCode: string;
+    delivery_fee_cents: number;
+    delivery_fee_note: string;
+  } | null>(null);
+  const [deliveryFeeLoading, setDeliveryFeeLoading] = useState(false);
+  const [deliveryFeeError, setDeliveryFeeError] = useState('');
+  const [quoteRetry, setQuoteRetry] = useState(0);
+
+  useEffect(() => {
+    if (!wilayaCode) {
+      setDeliveryFeeQuote(null);
+      setDeliveryFeeError('');
+      setDeliveryFeeLoading(false);
+      return;
+    }
+
+    let active = true;
+    setDeliveryFeeLoading(true);
+    setDeliveryFeeError('');
+    void api
+      .getDeliveryFeeQuote(wilayaCode)
+      .then((quote) => {
+        if (active) setDeliveryFeeQuote({ ...quote, wilayaCode });
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setDeliveryFeeQuote(null);
+        setDeliveryFeeError(
+          error instanceof ApiProblemError
+            ? error.detail
+            : 'delivery_fee_unavailable',
+        );
+      })
+      .finally(() => {
+        if (active) setDeliveryFeeLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [wilayaCode, quoteRetry]);
 
   if (!user) {
     return (
@@ -54,16 +97,21 @@ export function CheckoutPage() {
   const selectedWilaya = wilayas.find((wilaya) => wilaya.code === wilayaCode);
   const availableCommunes = communesByWilaya.get(wilayaCode) ?? [];
   const selectedCommune = availableCommunes.find((commune) => commune.code === communeCode);
+  const activeDeliveryFee =
+    deliveryFeeQuote?.wilayaCode === wilayaCode ? deliveryFeeQuote : null;
   const locationLanguage = preferences.language === 'ar' ? 'ar' : 'fr';
   const canSubmit =
     phone.trim().length >= 7 &&
     selectedWilaya !== undefined &&
     selectedCommune !== undefined &&
-    address.trim().length >= 5;
+    address.trim().length >= 5 &&
+    activeDeliveryFee !== null &&
+    !deliveryFeeLoading &&
+    !deliveryFeeError;
 
   const submitOrder = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!canSubmit || !selectedWilaya || !selectedCommune) return;
+    if (!canSubmit || !selectedWilaya || !selectedCommune || !activeDeliveryFee) return;
     await confirmOrder({
       phone: phone.trim(),
       wilaya: `${selectedWilaya.code} · ${locationLanguage === 'ar' ? selectedWilaya.name_ar : selectedWilaya.name}`,
@@ -73,8 +121,8 @@ export function CheckoutPage() {
       address: address.trim(),
       shipping_method: deliveryMethod,
       payment_method: 'cash_on_delivery',
-      delivery_fee_cents: 0,
-      delivery_fee_note: 'Courier fee is confirmed before dispatch.',
+      delivery_fee_cents: activeDeliveryFee.delivery_fee_cents,
+      delivery_fee_note: activeDeliveryFee.delivery_fee_note,
     });
   };
 
@@ -176,7 +224,7 @@ export function CheckoutPage() {
             </label>
             <div className="delivery-option-card">
               <span className="delivery-option-icon"><Truck className="w-4 h-4" /></span>
-              <span><strong>{t('Home delivery')}</strong><small>{t('Delivery estimate confirmed with you after ordering')}</small></span>
+              <span><strong>{t('Home delivery')}</strong><small>{t('Fee estimate depends on your selected wilaya.')}</small></span>
               <input type="radio" name="delivery-method" checked={deliveryMethod === 'home_delivery'} onChange={() => setDeliveryMethod('home_delivery')} aria-label={t('Home delivery')} />
             </div>
             <div className="delivery-option-card">
@@ -184,7 +232,7 @@ export function CheckoutPage() {
               <span><strong>{t('Courier agency pickup')}</strong><small>{t('Enter your preferred agency in the address notes.')}</small></span>
               <input type="radio" name="delivery-method" checked={deliveryMethod === 'desk_delivery'} onChange={() => setDeliveryMethod('desk_delivery')} aria-label={t('Courier agency pickup')} />
             </div>
-            <p className="delivery-fee-note"><MapPin className="w-3.5 h-3.5" />{t('The carrier confirms the delivery fee before dispatch; it is paid with cash on delivery.')}</p>
+            <p className="delivery-fee-note"><MapPin className="w-3.5 h-3.5" />{t('Delivery estimates are based on distance from Algiers and may be confirmed by the courier before dispatch.')}</p>
           </section>
 
           <section className="checkout-panel">
@@ -195,7 +243,7 @@ export function CheckoutPage() {
             <label className="payment-option-card">
               <input type="radio" name="payment-method" checked readOnly />
               <span className="cash-icon">DA</span>
-              <span><strong>{t('Cash on delivery')}</strong><small>{t('Pay the order amount to the courier when it arrives.')}</small></span>
+              <span><strong>{t('Cash on delivery')}</strong><small>{t('Pay the items subtotal and estimated delivery fee to the courier.')}</small></span>
               <span className="payment-selected">{t('Selected')}</span>
             </label>
           </section>
@@ -218,8 +266,34 @@ export function CheckoutPage() {
           </div>
           <div className="checkout-total-lines">
             <div><span>{t('Items subtotal')}</span><b>{cents(cart.total_cents)}</b></div>
-            <div><span>{t('Delivery fee')}</span><b>{t('Confirmed before dispatch')}</b></div>
-            <div className="checkout-total"><span>{t('Order amount')}</span><strong>{cents(cart.total_cents)}</strong></div>
+            <div>
+              <span>{t('Estimated delivery fee')}</span>
+              <b>
+                {deliveryFeeLoading
+                  ? t('Calculating...')
+                  : activeDeliveryFee
+                    ? cents(activeDeliveryFee.delivery_fee_cents)
+                    : t('Select your wilaya to see the estimate')}
+              </b>
+            </div>
+            {deliveryFeeError && (
+              <p className="checkout-error" role="alert">
+                {deliveryFeeError === 'delivery_fee_unavailable'
+                  ? t('Could not calculate the delivery estimate. Please retry.')
+                  : deliveryFeeError}{' '}
+                <button type="button" className="text-button" onClick={() => setQuoteRetry((value) => value + 1)}>
+                  {t('Retry')}
+                </button>
+              </p>
+            )}
+            <div className="checkout-total">
+              <span>{t('Estimated total due at delivery')}</span>
+              <strong>
+                {activeDeliveryFee
+                  ? cents(cart.total_cents + activeDeliveryFee.delivery_fee_cents)
+                  : '—'}
+              </strong>
+            </div>
           </div>
           {degradedReadOnly && <p className="checkout-error">{t('Orders are temporarily unavailable while the store is in read-only mode.')}</p>}
           <button type="submit" className="primary-button full-width checkout-submit" disabled={!canSubmit || checkoutBusy || degradedReadOnly}>

@@ -12,6 +12,7 @@ import type {
   AdminSection,
   AuditReport,
   AuthUser,
+  CartLineItem,
   CartState,
   ClusterTelemetry,
   FulfillmentDetails,
@@ -52,6 +53,7 @@ const EMPTY_CART: CartState = {
   total_cents: 0,
   total_dzd: 0,
 };
+const GUEST_BAG_STORAGE_KEY = 'pixel-jinx:guest-bag:v1';
 
 function readStoredIds(key: string): number[] {
   try {
@@ -61,6 +63,32 @@ function readStoredIds(key: string): number[] {
       : [];
   } catch {
     return [];
+  }
+}
+
+function readStoredGuestBag(): Record<number, number> {
+  try {
+    const stored: unknown = JSON.parse(
+      localStorage.getItem(GUEST_BAG_STORAGE_KEY) ?? '{}',
+    );
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {};
+
+    const bag: Record<number, number> = {};
+    for (const [productId, value] of Object.entries(stored)) {
+      const id = Number(productId);
+      if (
+        Number.isSafeInteger(id) &&
+        id > 0 &&
+        typeof value === 'number' &&
+        Number.isSafeInteger(value) &&
+        value > 0
+      ) {
+        bag[id] = value;
+      }
+    }
+    return bag;
+  } catch {
+    return {};
   }
 }
 
@@ -78,7 +106,7 @@ function readProductIdFromHash(): number | null {
 
 interface StoreContextValue {
   route: Route;
-  navigate: (next: Route) => void;
+  navigate: (next: Route, replaceHistory?: boolean) => void;
   navigateToCheckout: () => void;
   adminSection: AdminSection;
   setAdminSection: (sec: AdminSection) => void;
@@ -105,6 +133,7 @@ interface StoreContextValue {
 
   products: Product[];
   loadingCatalog: boolean;
+  catalogError: boolean;
   refreshCatalog: () => Promise<void>;
 
   user: AuthUser | null;
@@ -122,7 +151,7 @@ interface StoreContextValue {
   cart: CartState;
   busyProductIds: Set<number>;
   addToCart: (productId: number) => Promise<void>;
-  setCartQuantity: (productId: number, quantity: number) => Promise<void>;
+  setCartQuantity: (productId: number, quantity: number) => Promise<boolean>;
 
   checkoutBusy: boolean;
   activeIdempotencyKey: string | null;
@@ -130,12 +159,14 @@ interface StoreContextValue {
   simulateDuplicateCheckout: () => Promise<void>;
   lastConfirmedOrder: Order | null;
   orders: Order[];
+  ordersError: string | null;
   refreshOrders: () => Promise<void>;
 
   // Admin Data
   adminOrders: Order[];
   adminCustomers: AdminCustomer[];
   auditReport: AuditReport | null;
+  adminDataError: string | null;
   refreshAdminData: () => Promise<void>;
   updateOrderStatus: (orderId: number, status: OrderStatus) => Promise<void>;
   createCatalogProduct: (payload: Partial<Product>) => Promise<boolean>;
@@ -193,6 +224,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const [products, setProducts] = useState<Product[]>(initialCatalog);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [catalogError, setCatalogError] = useState(false);
   const [backendConnected, setBackendConnected] = useState(true);
   const [degradedReadOnly, setDegradedReadOnly] = useState(false);
 
@@ -203,16 +235,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     Boolean(api.getToken()),
   );
   const [serverCart, setServerCart] = useState<CartState>(EMPTY_CART);
-  const [guestBag, setGuestBag] = useState<Record<number, number>>({});
+  const [guestBag, setGuestBag] = useState<Record<number, number>>(
+    readStoredGuestBag,
+  );
   const [busyProductIds, setBusyProductIds] = useState<Set<number>>(new Set());
 
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [lastConfirmedOrder, setLastConfirmedOrder] = useState<Order | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
 
   const [adminOrders, setAdminOrders] = useState<Order[]>([]);
   const [adminCustomers, setAdminCustomers] = useState<AdminCustomer[]>([]);
   const [auditReport, setAuditReport] = useState<AuditReport | null>(null);
+  const [adminDataError, setAdminDataError] = useState<string | null>(null);
 
   const [telemetry, setTelemetry] = useState<ClusterTelemetry | null>(null);
   const [hopHistory, setHopHistory] = useState<HopTrace[]>([]);
@@ -222,6 +258,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const nextRouteAfterLoginRef = useRef<Route>('shop');
   const detailReturnScrollYRef = useRef<number | null>(null);
   const restoreScrollTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(GUEST_BAG_STORAGE_KEY, JSON.stringify(guestBag));
+    } catch (error) {
+      console.warn('Could not persist the guest shopping bag.', error);
+    }
+  }, [guestBag]);
 
   const restoreCollectionPosition = useCallback(() => {
     const scrollY = detailReturnScrollYRef.current;
@@ -280,7 +324,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const navigate = useCallback((next: Route) => {
+  const navigate = useCallback((next: Route, replaceHistory = false) => {
     if (next !== 'shop') {
       if (restoreScrollTimerRef.current !== null) {
         window.clearTimeout(restoreScrollTimerRef.current);
@@ -300,7 +344,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     });
     setSelectedProductId(null);
     if (location.hash !== `#${next}`) {
-      location.hash = next;
+      if (replaceHistory) {
+        history.replaceState(null, '', `${location.pathname}${location.search}#${next}`);
+      } else {
+        location.hash = next;
+      }
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
@@ -430,8 +478,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     try {
       const list = await api.getProducts();
       setProducts(list);
+      setCatalogError(false);
       setBackendConnected(true);
     } catch {
+      setCatalogError(true);
       setBackendConnected(false);
     } finally {
       setLoadingCatalog(false);
@@ -441,18 +491,31 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const refreshOrders = useCallback(async () => {
     if (!api.getToken()) {
       setOrders([]);
+      setOrdersError(null);
       return;
     }
+    setOrdersError(null);
     try {
       const list = await api.getMyOrders();
       setOrders(list);
-    } catch {
-      // ignore if token expired
+    } catch (err) {
+      const message =
+        err instanceof ApiProblemError
+          ? err.detail
+          : t('Could not load your orders. Please try again.');
+      setOrders([]);
+      setOrdersError(message);
+      pushToast(message, 'error');
+      if (err instanceof ApiProblemError && err.status === 401) {
+        api.setSession(null, null);
+        setUser(null);
+      }
     }
-  }, []);
+  }, [pushToast, t]);
 
   const refreshAdminData = useCallback(async () => {
     if (!user || user.role !== 'admin') return;
+    setAdminDataError(null);
     try {
       const [ords, custs, audit, prods] = await Promise.all([
         api.getAdminOrders(),
@@ -465,12 +528,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setAuditReport(audit);
       setProducts(prods);
     } catch (err) {
+      const message =
+        err instanceof ApiProblemError
+          ? err.detail
+          : t('Could not load admin data. Please try again.');
+      setAdminOrders([]);
+      setAdminCustomers([]);
+      setAuditReport(null);
+      setAdminDataError(message);
+      pushToast(message, 'error');
       if (err instanceof ApiProblemError && err.status === 401) {
         api.setSession(null, null);
         setUser(null);
       }
     }
-  }, [user]);
+  }, [pushToast, t, user]);
 
   // Initial load: products, server-verified user role (/api/auth/me), cart, orders
   useEffect(() => {
@@ -483,7 +555,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           if (me.role === 'admin') {
             if (readRouteFromHash() === 'account') {
               setAdminSectionState('overview');
-              navigate('admin');
+              navigate('admin', true);
             }
           } else {
             const [c, o] = await Promise.all([api.getCart(), api.getMyOrders()]);
@@ -491,9 +563,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             setOrders(o);
           }
         })
-        .catch(() => {
-          api.setSession(null, null);
-          setUser(null);
+        .catch((error: unknown) => {
+          if (error instanceof ApiProblemError && [401, 403].includes(error.status)) {
+            api.setSession(null, null);
+            setUser(null);
+          }
         })
         .finally(() => {
           setAuthChecking(false);
@@ -535,23 +609,37 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     };
   }, [nocOpen, route, adminSection]);
 
-  // Compute unified CartState (server-backed when logged in, guest memory when anonymous)
+  // Keep unsynced guest items visible after login until they reach the server cart.
   const cart: CartState = useMemo(() => {
-    if (user) return serverCart;
-    const items = Object.entries(guestBag)
-      .map(([pidStr, qty]) => {
-        const product = products.find((p) => p.id === Number(pidStr));
-        if (!product || qty <= 0) return null;
-        return {
+    if (user && Object.keys(guestBag).length === 0) return serverCart;
+
+    const items: CartLineItem[] = user ? [...serverCart.items] : [];
+    for (const [pidStr, qty] of Object.entries(guestBag)) {
+      const product = products.find((p) => p.id === Number(pidStr));
+      if (!product || qty <= 0) continue;
+
+      const existingIndex = items.findIndex(
+        (item) => item.product_id === product.id,
+      );
+      if (existingIndex >= 0) {
+        const existing = items[existingIndex];
+        const quantity = existing.quantity + qty;
+        items[existingIndex] = {
+          ...existing,
+          quantity,
+          line_total_cents: existing.unit_price_cents * quantity,
+        };
+      } else {
+        items.push({
           product_id: product.id,
           sku: product.sku,
           quantity: qty,
           unit_price_cents: product.price_cents,
           line_total_cents: product.price_cents * qty,
           product,
-        };
-      })
-      .filter((x): x is NonNullable<typeof x> => x !== null);
+        });
+      }
+    }
     const total_cents = items.reduce((s, i) => s + i.line_total_cents, 0);
     const total_quantity = items.reduce((s, i) => s + i.quantity, 0);
     return {
@@ -568,6 +656,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [cart]);
 
   const syncGuestBagToServer = useCallback(async () => {
+    const remaining = { ...guestBag };
     const entries = Object.entries(guestBag).filter(([, q]) => q > 0);
     if (entries.length === 0) {
       const c = await api.getCart();
@@ -575,25 +664,36 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     let latestCart = await api.getCart();
+    let syncFailed = false;
     for (const [pidStr, qty] of entries) {
       const pid = Number(pidStr);
       const existingQty =
         latestCart.items.find((i) => i.product_id === pid)?.quantity ?? 0;
       const prod = products.find((p) => p.id === pid);
-      const targetQty = prod
-        ? Math.min(prod.stock, existingQty + qty)
-        : existingQty + qty;
-      if (targetQty > 0) {
-        try {
-          latestCart = await api.setCartQuantity(pid, targetQty);
-        } catch {
-          // ignore if degraded or out of stock
-        }
+      if (!prod) {
+        syncFailed = true;
+        continue;
+      }
+      const targetQty = Math.min(prod.stock, existingQty + qty);
+      if (targetQty <= existingQty) {
+        syncFailed = true;
+        continue;
+      }
+      try {
+        latestCart = await api.setCartQuantity(pid, targetQty);
+        const remainingQty = qty - (targetQty - existingQty);
+        if (remainingQty > 0) remaining[pid] = remainingQty;
+        else delete remaining[pid];
+      } catch {
+        syncFailed = true;
       }
     }
-    setGuestBag({});
+    setGuestBag(remaining);
     setServerCart(latestCart);
-  }, [guestBag, products]);
+    if (syncFailed || Object.keys(remaining).length > 0) {
+      throw new Error(t('Some items could not be synced to your account yet.'));
+    }
+  }, [guestBag, products, t]);
 
   const signIn = useCallback(
     async (emailOrUser: string, password: string): Promise<AuthUser | null> => {
@@ -603,14 +703,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (loggedIn.role === 'admin') {
           nextRouteAfterLoginRef.current = 'shop';
           setAdminSectionState('overview');
-          navigate('admin');
+          navigate('admin', true);
           pushToast(`Signed in as ${loggedIn.name}`, 'info', 'ADMIN');
         } else {
-          await Promise.all([syncGuestBagToServer(), refreshOrders()]);
           const dest = nextRouteAfterLoginRef.current;
           nextRouteAfterLoginRef.current = 'shop';
-          navigate(dest);
+          navigate(dest, true);
           pushToast(`${t('Welcome')}, ${loggedIn.name}`);
+          try {
+            await syncGuestBagToServer();
+          } catch {
+            pushToast(t('Some items could not be synced to your account yet.'), 'warning');
+          }
+          void refreshOrders();
         }
         return loggedIn;
       } catch (err) {
@@ -630,11 +735,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       try {
         const { user: created } = await api.register(name, email, password);
         setUser(created);
-        await syncGuestBagToServer();
         const dest = nextRouteAfterLoginRef.current;
         nextRouteAfterLoginRef.current = 'shop';
-        navigate(dest);
+        navigate(dest, true);
         pushToast(`Welcome to Pixel Jinx, ${created.name}`);
+        try {
+          await syncGuestBagToServer();
+        } catch {
+          pushToast(t('Some items could not be synced to your account yet.'), 'warning');
+        }
         return true;
       } catch (err) {
         const msg =
@@ -645,7 +754,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [navigate, pushToast, syncGuestBagToServer],
+    [navigate, pushToast, syncGuestBagToServer, t],
   );
 
   const updateUserProfile = useCallback(
@@ -679,7 +788,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
     setServerCart(EMPTY_CART);
     setOrders([]);
-    navigate('shop');
+    navigate('shop', true);
     pushToast('You’re signed out', 'info');
   }, [navigate, pushToast]);
 
@@ -693,12 +802,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const setCartQuantity = useCallback(
-    async (productId: number, quantity: number) => {
+    async (productId: number, quantity: number): Promise<boolean> => {
       const product = products.find((p) => p.id === productId);
-      if (!product) return;
+      if (!product) return false;
       if (quantity > product.stock) {
         pushToast(t('Stock limit reached'), 'warning');
-        return;
+        return false;
       }
 
       if (!user) {
@@ -709,18 +818,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return next;
         });
         api.clearCheckoutIdempotencyKey();
-        return;
+        return true;
       }
 
       markProductBusy(productId, true);
       try {
         const updatedCart = await api.setCartQuantity(productId, quantity);
         setServerCart(updatedCart);
+        setGuestBag((prev) => {
+          if (!(productId in prev)) return prev;
+          const next = { ...prev };
+          delete next[productId];
+          return next;
+        });
+        return true;
       } catch (err) {
         const msg =
           err instanceof ApiProblemError ? err.detail : t('Stock limit reached');
         pushToast(msg, err instanceof ApiProblemError && err.status === 503 ? 'warning' : 'error');
         await refreshCatalog();
+        return false;
       } finally {
         markProductBusy(productId, false);
       }
@@ -738,7 +855,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         pushToast(t('Stock limit reached'), 'warning');
         return;
       }
-      await setCartQuantity(productId, currentQty + 1);
+      const added = await setCartQuantity(productId, currentQty + 1);
+      if (!added) return;
       pushToast(`${product.name} ${t('added to your bag')}`);
     },
     [cart.items, products, pushToast, setCartQuantity, t],
@@ -759,6 +877,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     setCheckoutBusy(true);
     try {
+      if (Object.values(guestBag).some((quantity) => quantity > 0)) {
+        await syncGuestBagToServer();
+      }
       const { order, replayed } = await api.placeOrder(cart, undefined, true, details);
       setLastConfirmedOrder({ ...order, replayed: false });
       await Promise.all([
@@ -793,7 +914,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setCheckoutBusy(false);
     }
-  }, [cart, checkoutBusy, navigate, pushToast, refreshCatalog, refreshOrders, t, user]);
+  }, [cart, checkoutBusy, guestBag, navigate, pushToast, refreshCatalog, refreshOrders, syncGuestBagToServer, t, user]);
 
   // Live University Defense Demo Action: Fire 2 concurrent POST /api/orders with identical Idempotency-Key!
   const simulateDuplicateCheckout = useCallback(async () => {
@@ -968,6 +1089,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     date,
     products,
     loadingCatalog,
+    catalogError,
     refreshCatalog,
     user,
     authChecking,
@@ -985,10 +1107,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     simulateDuplicateCheckout,
     lastConfirmedOrder,
     orders,
+    ordersError,
     refreshOrders,
     adminOrders,
     adminCustomers,
     auditReport,
+    adminDataError,
     refreshAdminData,
     updateOrderStatus,
     createCatalogProduct,

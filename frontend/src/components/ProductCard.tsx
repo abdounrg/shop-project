@@ -5,8 +5,6 @@ import type { Product } from '../types';
 import { useStore } from '../context/StoreContext';
 import { SmartImage } from './SmartImage';
 
-const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
-
 export function ProductCard({
   product,
   index = 0,
@@ -36,6 +34,7 @@ export function ProductCard({
   const lowStock = product.stock > 0 && product.stock <= 5;
   const isFavorite = favoriteProductIds.includes(product.id);
   const disableAdd = soldOut || maxReached || isBusy || degradedReadOnly;
+  const isGtaArtwork = product.sku === 'GTA-VI';
 
   const handleAdd = async () => {
     if (disableAdd) return;
@@ -76,20 +75,8 @@ export function ProductCard({
 
   return (
     <motion.article
-      layout="position"
-      initial={{ opacity: 0, y: 16 }}
-      animate={{
-        opacity: 1,
-        y: 0,
-        transition: {
-          duration: 0.42,
-          delay: Math.min(index * 0.035, 0.28),
-          ease: EASE_OUT,
-        },
-      }}
-      exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.18 } }}
+      initial={false}
       whileHover={{ y: -6, transition: { type: 'spring', stiffness: 380, damping: 26 } }}
-      transition={{ layout: { duration: 0.32, ease: EASE_OUT } }}
       className={`product-card group ${soldOut ? 'is-sold-out' : ''}`}
     >
       <div className="product-visual">
@@ -103,9 +90,9 @@ export function ProductCard({
           <SmartImage
             src={product.image}
             alt={product.name}
-            fit="contain"
+            fit="cover"
             eager={index < 8}
-            className={product.category === 'Games' ? 'is-poster' : 'is-product'}
+            className={`${product.category === 'Games' ? 'is-poster' : 'is-product'} is-cover-art${isGtaArtwork ? ' is-gta-crop' : ''}`}
             fallback={
               <>
                 <span className="smart-image-fallback-mark">{product.icon}</span>

@@ -34,6 +34,7 @@ export function ProductDetailPage({ product }: { product: Product }) {
     return Array.from(new Set(images));
   }, [product.images, product.image]);
   const displayedImage = detailImages[activeImage];
+  const usesCoverArt = product.sku === 'BATTLEFIELD-6' || product.sku === 'GTA-VI';
 
   useEffect(() => {
     setActiveImage(0);
@@ -79,9 +80,9 @@ export function ProductDetailPage({ product }: { product: Product }) {
               key={displayedImage}
               src={displayedImage}
               alt={product.name}
-              fit="contain"
+              fit={usesCoverArt ? 'cover' : 'contain'}
               eager
-              className={`detail-smart ${product.category === 'Games' ? 'is-poster' : 'is-product'}`}
+              className={`detail-smart ${product.category === 'Games' ? 'is-poster' : 'is-product'}${usesCoverArt ? ' is-cover-art' : ''}${product.sku === 'GTA-VI' ? ' is-gta-crop' : ''}`}
               fallback={
                 <>
                   <span className="smart-image-fallback-mark">{product.icon}</span>

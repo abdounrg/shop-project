@@ -4,6 +4,7 @@ import type pg from 'pg';
 import { config } from '../config.js';
 import { requireAuth } from '../auth.js';
 import { dbTopology } from '../db.js';
+import { getDeliveryFeeQuote } from '../delivery-pricing.js';
 import { metrics } from '../metrics.js';
 import { getRequestId, ProblemError } from '../problem.js';
 
@@ -115,6 +116,31 @@ export const ordersRouter = Router();
 
 ordersRouter.use(requireAuth);
 
+ordersRouter.get('/delivery-fee', async (req, res, next) => {
+  try {
+    const wilayaCode =
+      typeof req.query.wilaya_code === 'string'
+        ? req.query.wilaya_code.trim()
+        : '';
+    const quote = await dbTopology.withReadClient(
+      res,
+      req.header('x-min-lsn'),
+      (client) => getDeliveryFeeQuote(client, wilayaCode),
+    );
+    if (!quote) {
+      throw new ProblemError(
+        400,
+        'urn:shop:invalid-delivery-wilaya',
+        'Invalid Delivery Wilaya',
+        'Choose a supported Algerian wilaya to calculate the delivery estimate.',
+      );
+    }
+    res.json(quote);
+  } catch (err) {
+    next(err);
+  }
+});
+
 ordersRouter.get('/', async (req, res, next) => {
   try {
     const uid = Number(req.user!.sub);
@@ -183,6 +209,17 @@ ordersRouter.post('/', async (req, res, next) => {
       req.body?.fulfillment && typeof req.body.fulfillment === 'object'
         ? (req.body.fulfillment as Record<string, unknown>)
         : null;
+    const deliveryQuote = rawFulfillment
+      ? await dbTopology.withReadClient(
+          res,
+          req.header('x-min-lsn'),
+          (client) =>
+            getDeliveryFeeQuote(
+              client,
+              String(rawFulfillment.wilaya_code ?? '').trim(),
+            ),
+        )
+      : null;
     const fulfillment = rawFulfillment
       ? {
           phone: String(rawFulfillment.phone ?? '').trim(),
@@ -193,8 +230,8 @@ ordersRouter.post('/', async (req, res, next) => {
           address: String(rawFulfillment.address ?? '').trim(),
           shipping_method: String(rawFulfillment.shipping_method ?? ''),
           payment_method: String(rawFulfillment.payment_method ?? ''),
-          delivery_fee_cents: 0,
-          delivery_fee_note: 'Courier fee is confirmed before dispatch.',
+          delivery_fee_cents: deliveryQuote?.delivery_fee_cents ?? null,
+          delivery_fee_note: deliveryQuote?.delivery_fee_note ?? '',
         }
       : null;
 
@@ -203,6 +240,7 @@ ordersRouter.post('/', async (req, res, next) => {
       !Number.isInteger(expectedTotalCents) ||
       expectedTotalCents < 0 ||
       !fulfillment ||
+      !deliveryQuote ||
       fulfillment.phone.length < 7 ||
       fulfillment.phone.length > 32 ||
       !fulfillment.wilaya ||
@@ -220,7 +258,7 @@ ordersRouter.post('/', async (req, res, next) => {
         400,
         'urn:shop:invalid-order-payload',
         'Invalid Checkout Payload',
-        'Checkout requires expected_items, an integer expected_total_cents, a valid Algerian delivery address, and cash on delivery.',
+        'Checkout requires expected_items, an integer expected_total_cents, a supported Algerian delivery wilaya, a valid address, and cash on delivery.',
       );
     }
 

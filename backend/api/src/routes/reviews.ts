@@ -32,7 +32,7 @@ reviewsRouter.get('/products/:idOrSku', async (req, res, next) => {
                JOIN order_items oi ON oi.order_id = o.id
                WHERE o.user_id = r.user_id
                  AND oi.product_id = r.product_id
-                 AND o.status = 'delivered'
+                 AND o.status IN ('confirmed', 'preparing', 'shipped', 'delivered')
              )`,
           [productId],
         );
@@ -46,7 +46,7 @@ reviewsRouter.get('/products/:idOrSku', async (req, res, next) => {
                JOIN order_items oi ON oi.order_id = o.id
                WHERE o.user_id = r.user_id
                  AND oi.product_id = r.product_id
-                 AND o.status = 'delivered'
+                 AND o.status IN ('confirmed', 'preparing', 'shipped', 'delivered')
              )
            ORDER BY r.created_at DESC, r.id DESC
            LIMIT 100`,
@@ -98,12 +98,12 @@ reviewsRouter.post('/products/:idOrSku', requireAuth, async (req, res, next) => 
            JOIN order_items oi ON oi.order_id = o.id
            WHERE o.user_id = $1
              AND oi.product_id = $2
-             AND o.status = 'delivered'
+             AND o.status IN ('confirmed', 'preparing', 'shipped', 'delivered')
          ) AS eligible`,
         [userId, productId],
       );
       if (!purchase.rows[0]?.eligible) {
-        throw new ProblemError(403, 'urn:shop:verified-purchase-required', 'Verified Purchase Required', 'You can review this item after an order containing it has been delivered.');
+        throw new ProblemError(403, 'urn:shop:verified-purchase-required', 'Verified Purchase Required', 'You can review this item after an admin confirms an order containing it.');
       }
 
       const saved = await client.query<ReviewRow>(

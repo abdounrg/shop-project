@@ -49,6 +49,50 @@ CREATE TABLE IF NOT EXISTS products (
 CREATE INDEX IF NOT EXISTS idx_products_active_rank ON products (is_archived, featured_rank, id);
 CREATE INDEX IF NOT EXISTS idx_products_category ON products (category) WHERE is_archived = FALSE;
 
+CREATE TABLE IF NOT EXISTS delivery_rates (
+    wilaya_code       CHAR(2) PRIMARY KEY
+                      CHECK (wilaya_code ~ '^(0[1-9]|[1-6][0-9])$'),
+    fee_cents         INT NOT NULL CHECK (fee_cents > 0),
+    delivery_fee_note TEXT NOT NULL DEFAULT
+                      'Delivery estimates are based on distance from Algiers and may be confirmed by the courier before dispatch.',
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+INSERT INTO delivery_rates (wilaya_code, fee_cents) VALUES
+    ('01', 200000), ('02', 90000),  ('03', 140000), ('04', 120000),
+    ('05', 120000), ('06', 90000),  ('07', 120000), ('08', 180000),
+    ('09', 70000),  ('10', 80000),  ('11', 250000), ('12', 140000),
+    ('13', 140000), ('14', 100000), ('15', 80000),  ('16', 50000),
+    ('17', 100000), ('18', 100000), ('19', 90000),  ('20', 120000),
+    ('21', 120000), ('22', 120000), ('23', 140000), ('24', 140000),
+    ('25', 130000), ('26', 80000),  ('27', 100000), ('28', 100000),
+    ('29', 120000), ('30', 150000), ('31', 120000), ('32', 150000),
+    ('33', 250000), ('34', 100000), ('35', 70000),  ('36', 140000),
+    ('37', 250000), ('38', 100000), ('39', 150000), ('40', 130000),
+    ('41', 150000), ('42', 70000),  ('43', 110000), ('44', 90000),
+    ('45', 160000), ('46', 120000), ('47', 150000), ('48', 100000),
+    ('49', 180000), ('50', 300000), ('51', 140000), ('52', 220000),
+    ('53', 220000), ('54', 350000), ('55', 150000), ('56', 300000),
+    ('57', 150000), ('58', 170000), ('59', 120000), ('60', 110000),
+    ('61', 120000), ('62', 170000), ('63', 150000), ('64', 100000),
+    ('65', 100000), ('66', 130000), ('67', 90000),  ('68', 110000),
+    ('69', 160000)
+ON CONFLICT (wilaya_code) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS storefront_news (
+    id          BIGSERIAL PRIMARY KEY,
+    title       TEXT NOT NULL CHECK (char_length(title) BETWEEN 1 AND 100),
+    subtitle    TEXT NOT NULL DEFAULT '' CHECK (char_length(subtitle) <= 160),
+    image_url   TEXT NOT NULL,
+    product_id  BIGINT NULL REFERENCES products(id) ON DELETE SET NULL,
+    sort_order  INT NOT NULL DEFAULT 0,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_storefront_news_order
+    ON storefront_news (sort_order, id);
+
 CREATE TABLE IF NOT EXISTS cart_items (
     user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     product_id  BIGINT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
@@ -107,6 +151,7 @@ CREATE TABLE IF NOT EXISTS support_tickets (
     id          BIGSERIAL PRIMARY KEY,
     user_id     BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     order_id    BIGINT NULL REFERENCES orders(id) ON DELETE SET NULL,
+    category    TEXT NOT NULL DEFAULT 'other' CHECK (category IN ('order_delivery', 'product_question', 'payment', 'account_help', 'other')),
     subject     TEXT NOT NULL CHECK (char_length(subject) BETWEEN 4 AND 120),
     message     TEXT NOT NULL CHECK (char_length(message) BETWEEN 10 AND 3000),
     status      TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'resolved')),

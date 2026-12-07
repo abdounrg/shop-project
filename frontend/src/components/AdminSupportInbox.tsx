@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { MessageSquare, Send } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { api, ApiProblemError } from '../services/api-client';
-import type { SupportTicket } from '../types';
+import { SUPPORT_CATEGORY_LABELS, type SupportTicket } from '../types';
 
 export function AdminSupportInbox() {
   const { date, pushToast, t } = useStore();
@@ -49,7 +49,7 @@ export function AdminSupportInbox() {
       {loading ? <div className="admin-empty">{t('Loading support requests...')}</div> : tickets.length ? tickets.map((ticket) => (
         <article className="admin-support-ticket" key={ticket.id}>
           <div className="admin-support-ticket-heading">
-            <div><span className="eyebrow">{ticket.ticket_number}{ticket.order_number ? ` · ${ticket.order_number}` : ''}</span><h3>{ticket.subject}</h3></div>
+            <div><span className="eyebrow">{ticket.ticket_number}{ticket.order_number ? ` · ${ticket.order_number}` : ''}</span><span className="support-category-badge">{t(SUPPORT_CATEGORY_LABELS[ticket.category])}</span><h3>{ticket.subject}</h3></div>
             <div><strong>{ticket.customer_name}</strong><small>{ticket.email}</small><time>{date(ticket.created_at)}</time></div>
           </div>
           <p className="admin-support-message">{ticket.message}</p>

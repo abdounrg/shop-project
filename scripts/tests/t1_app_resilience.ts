@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  assertDestructiveTestAllowed,
   ContinuousProbe,
   docker,
   ensureEvidenceDir,
@@ -149,10 +150,11 @@ export async function runT1(
 if (isDirectRun(import.meta.url)) {
   if (process.argv.includes('--help') || process.argv.includes('-h')) {
     console.log(
-      'Usage: node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/t1_app_resilience.ts',
+      'Usage: set SHOP_ALLOW_DESTRUCTIVE_TESTS=1, then run node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/tests/t1_app_resilience.ts --confirm-destructive',
     );
     process.exit(0);
   }
+  assertDestructiveTestAllowed();
   runT1().catch((e: unknown) => {
     console.error(e);
     process.exit(1);

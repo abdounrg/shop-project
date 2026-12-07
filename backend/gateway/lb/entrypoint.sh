@@ -7,6 +7,29 @@ export VRRP_PRIORITY="${VRRP_PRIORITY:-150}"
 export UNICAST_SRC_IP="${UNICAST_SRC_IP:-10.10.10.2}"
 export UNICAST_PEER_IP="${UNICAST_PEER_IP:-10.10.10.3}"
 export VIP_ADDR="${VIP_ADDR:-10.10.10.100}"
+export APP_ENV="${APP_ENV:-development}"
+export LOAD_TEST_BYPASS_ENABLED="${LOAD_TEST_BYPASS_ENABLED:-false}"
+export LOAD_TEST_BYPASS_TOKEN="${LOAD_TEST_BYPASS_TOKEN:-}"
+
+if [[ "$APP_ENV" != "development" && "$APP_ENV" != "production" ]]; then
+    echo "[$LB_ID] ERROR: APP_ENV must be development or production." >&2
+    exit 1
+fi
+
+if [[ "$APP_ENV" == "production" && "$LOAD_TEST_BYPASS_ENABLED" == "true" ]]; then
+    echo "[$LB_ID] ERROR: The load-test login bypass must not be enabled in production." >&2
+    exit 1
+fi
+
+if [[ "$LOAD_TEST_BYPASS_ENABLED" == "true" && ${#LOAD_TEST_BYPASS_TOKEN} -lt 32 ]]; then
+    echo "[$LB_ID] ERROR: LOAD_TEST_BYPASS_TOKEN must be at least 32 characters when enabled." >&2
+    exit 1
+fi
+
+if [[ "$LOAD_TEST_BYPASS_ENABLED" != "true" && "$LOAD_TEST_BYPASS_ENABLED" != "false" ]]; then
+    echo "[$LB_ID] ERROR: LOAD_TEST_BYPASS_ENABLED must be true or false." >&2
+    exit 1
+fi
 
 # Dynamically discover which container ethX interface is attached to edge_net (10.10.10.0/24)
 # (Docker attaches multi-network interfaces in non-guaranteed eth0/eth1 order!)

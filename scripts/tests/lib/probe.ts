@@ -20,6 +20,41 @@ export const BASE_URL: string = (
   process.env.SHOP_URL ?? 'http://localhost:8080'
 ).replace(/\/$/, '');
 
+export const TEST_ORDER_FULFILLMENT = {
+  phone: '+213555000000',
+  wilaya: '16 · Alger',
+  wilaya_code: '16',
+  commune: 'Alger-centre',
+  commune_code: '1601',
+  address: 'Automated test address, Algiers',
+  shipping_method: 'home_delivery',
+  payment_method: 'cash_on_delivery',
+  delivery_fee_cents: 50000,
+  delivery_fee_note:
+    'Delivery estimates are based on distance from Algiers and may be confirmed by the courier before dispatch.',
+} as const;
+
+export function assertDestructiveTestAllowed(): void {
+  if (
+    process.env.SHOP_ALLOW_DESTRUCTIVE_TESTS !== '1' ||
+    !process.argv.includes('--confirm-destructive')
+  ) {
+    throw new Error(
+      'This test can mutate the running stack. Set SHOP_ALLOW_DESTRUCTIVE_TESTS=1 and pass --confirm-destructive to continue.',
+    );
+  }
+
+  const target = new URL(BASE_URL);
+  const isLoopback = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(
+    target.hostname,
+  );
+  if (!isLoopback && process.env.SHOP_ALLOW_REMOTE_TEST_TARGET !== '1') {
+    throw new Error(
+      'Destructive tests are restricted to localhost. Set SHOP_ALLOW_REMOTE_TEST_TARGET=1 only for an explicitly approved test environment.',
+    );
+  }
+}
+
 export type ProbeOpType = 'read' | 'write';
 
 export interface ProbeRecord {
@@ -305,12 +340,15 @@ export async function loginUser(
   userOrEmail: string,
   password = 'Player123!',
 ): Promise<string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (process.env.LOAD_TEST_BYPASS_TOKEN) {
+    headers['X-Load-Test-Bypass'] = process.env.LOAD_TEST_BYPASS_TOKEN;
+  }
   const res = await fetch(`${BASE_URL}/api/auth/login`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Load-Test-Bypass': 'pixel-jinx-bench',
-    },
+    headers,
     body: JSON.stringify({ email: userOrEmail, password }),
   });
   if (!res.ok) {
@@ -411,6 +449,7 @@ export async function singleWriteOrderProbe(
           quantity: i.quantity,
         })),
         expected_total_cents: cart.total_cents ?? bulkUnitPriceCents,
+        fulfillment: TEST_ORDER_FULFILLMENT,
       }),
       signal: AbortSignal.timeout(6000),
     });

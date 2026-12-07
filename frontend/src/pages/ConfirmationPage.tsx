@@ -57,7 +57,7 @@ export function ConfirmationPage() {
           </strong>
         </div>
         <div className="confirmation-row">
-          <span>{t('Total')}</span>
+          <span>{t('Items subtotal')}</span>
           <strong>{cents(order.total_cents)}</strong>
         </div>
         <div className="confirmation-row">
@@ -78,8 +78,24 @@ export function ConfirmationPage() {
               <strong>{t('Cash on delivery')}</strong>
             </div>
             <div className="confirmation-row">
-              <span>{t('Delivery fee')}</span>
-              <strong>{order.fulfillment.delivery_fee_note}</strong>
+              <span>{t('Estimated delivery fee')}</span>
+              <strong>
+                {typeof order.fulfillment.delivery_fee_cents === 'number'
+                  ? cents(order.fulfillment.delivery_fee_cents)
+                  : t('Not recorded')}
+              </strong>
+            </div>
+            {typeof order.fulfillment.delivery_fee_cents === 'number' && (
+              <div className="confirmation-row">
+                <span>{t('Estimated total due at delivery')}</span>
+                <strong>
+                  {cents(order.total_cents + order.fulfillment.delivery_fee_cents)}
+                </strong>
+              </div>
+            )}
+            <div className="confirmation-row">
+              <span>{t('Delivery estimate note')}</span>
+              <strong>{t(order.fulfillment.delivery_fee_note)}</strong>
             </div>
           </>
         )}

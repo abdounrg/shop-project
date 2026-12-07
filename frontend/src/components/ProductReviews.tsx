@@ -75,7 +75,7 @@ export function ProductReviews({ productId }: { productId: number }) {
         <div>
           <span className="eyebrow">{t('CUSTOMER FEEDBACK')}</span>
           <h2>{t('Verified reviews')}</h2>
-          <p>{reviewCount ? `${average.toFixed(1)} / 5 · ${reviewCount} ${t('verified reviews')}` : t('Reviews are shared by customers after delivery.')}</p>
+          <p>{reviewCount ? `${average.toFixed(1)} / 5 · ${reviewCount} ${t('verified reviews')}` : t('Reviews are available after an admin confirms an order containing this product.')}</p>
         </div>
         <ShieldCheck className="reviews-shield" aria-hidden="true" />
       </div>
@@ -100,14 +100,14 @@ export function ProductReviews({ productId }: { productId: number }) {
             <div className="reviews-empty">
               <Star />
               <b>{t('No verified reviews yet')}</b>
-              <span>{t('After delivery, customers can share their experience with this product.')}</span>
+              <span>{t('Once an admin confirms an order containing this product, the customer can leave a review.')}</span>
             </div>
           )}
         </div>
 
         <form className="review-form" onSubmit={submitReview}>
           <h3>{t('Share your experience')}</h3>
-          <p>{t('Reviews are accepted after this product has been delivered to you.')}</p>
+          <p>{t('You can leave a review after an admin confirms an order containing this product.')}</p>
           <div className="review-rating-picker" role="radiogroup" aria-label={t('Your rating')}>
             {Array.from({ length: 5 }, (_, index) => {
               const value = index + 1;
